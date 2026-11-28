@@ -171,7 +171,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         order={photoOrder}
         accessToken={accessToken}
         onClose={() => setPhotoOrder(null)}
-        onSaved={() => { setPhotoOrder(null); setNotice(PHOTO_SAVED_TEXT); void load("mine", "silent"); }}
+        onSaved={() => { setPhotoOrder(null); setNotice(PHOTO_SAVED_TEXT); void load("mine", "silent"); void load("history", "silent"); }}
       />
     </SafeAreaView>
   );

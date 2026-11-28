@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import axios from "axios";
+import { photoTakers, shipperDeliveryPhotoView, shipperMaySeePhoto } from "./delivery-photo-view";
 import { prisma } from "../lib/prisma";
 import { AppError } from "../lib/app-error";
 import { LIST_STATUS } from "../lib/constants";
@@ -111,6 +112,7 @@ type ShipperOrderRow = {
   deliveryAddress: string | null; latitude: number | null; longitude: number | null; receiverName: string | null; receiverPhone: string | null; note: string | null;
   paymentMethod: string; codAmount: number; itemCount: number; items: ShipperLine[];
   deliveryPhotoAt?: Date | null;
+  deliveryPhotoFile?: string | null;
 };
 /**
  * What a shipper sees: delivery data and a receipt (unit price after discount, original price when discounted, line
@@ -126,8 +128,9 @@ export const shipperOrderView = (order: ShipperOrderRow, origin?: { latitude: nu
   paymentMethod: order.paymentMethod, codAmount: order.codAmount, itemCount: order.itemCount,
   // Receipt: "Khuyến mãi" row before "Tổng tiền cần thu" when the order had a promotion.
   subtotal: order.subtotal ?? order.codAmount, promotionName: order.promotionName ?? null, discountAmount: order.discountAmount ?? 0,
-  // Whether the shipper already took the proof-of-delivery photo ("Chụp lại"); the photo itself is for admins only.
-  hasDeliveryPhoto: Boolean(order.deliveryPhotoAt),
+  // Set per caller by withOwnPhotos: only the owning shipper's own photo (never another shipper's, never customers).
+  hasDeliveryPhoto: false,
+  deliveryPhoto: null as { url: string; takenAt: string | null } | null,
   items: order.items.map((line) => ({
     name: line.name, quantity: line.quantity, unit: line.unit, unitLabel: line.unitLabel,
     unitPrice: line.paidUnitPrice,
@@ -135,6 +138,21 @@ export const shipperOrderView = (order: ShipperOrderRow, origin?: { latitude: nu
     lineTotal: line.lineTotal,
   })),
 });
+/**
+ * The caller's own proof-of-delivery photo on their order views (hasDeliveryPhoto + a shipper-route URL), only when
+ * they took it themselves (delivery-photo-view.ts). Everything else stays without a photo.
+ */
+async function withOwnPhotos<V extends { id: string }>(rows: ShipperOrderRow[], views: V[], shipperId: string): Promise<V[]> {
+  const candidates = rows.filter((row) => row.deliveryPhotoFile && row.shipperId === shipperId);
+  if (candidates.length === 0) return views;
+  const takers = await photoTakers(candidates.map((row) => row.id));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return views.map((view) => {
+    const row = byId.get(view.id);
+    const own = row ? shipperMaySeePhoto({ status: row.status, shipperId: row.shipperId, deliveryPhotoFile: row.deliveryPhotoFile ?? null }, takers.get(row.id) ?? null, shipperId) : false;
+    return own && row ? { ...view, hasDeliveryPhoto: true, deliveryPhoto: shipperDeliveryPhotoView({ id: row.id, deliveryPhotoAt: row.deliveryPhotoAt ?? null }) } : view;
+  });
+}
 const SHIPPER_ITEMS = { items: { orderBy: { createdAt: "asc" as const }, select: { name: true, quantity: true, unit: true, unitLabel: true, paidUnitPrice: true, unitPrice: true, discountPercent: true, lineTotal: true } } };
 export type ShipperScope = "available" | "mine" | "history";
 const HISTORY_DAYS = 30;
@@ -339,7 +357,7 @@ export class OrdersService {
       : scope === "mine" ? { status: "SHIPPING" as const, shipperId }
         : { shipperId, OR: [{ status: "DELIVERED" as const, deliveredAt: { gte: since } }, { status: "FAILED" as const, failedAt: { gte: since } }] };
     const orders = await prisma.purchase.findMany({ where, orderBy: { purchasedAt: scope === "history" ? "desc" : "asc" }, take: 100, include: SHIPPER_ITEMS });
-    const views = orders.map((order) => shipperOrderView(order, origin));
+    const views = await withOwnPhotos(orders, orders.map((order) => shipperOrderView(order, origin)), shipperId);
     if (scope === "history") return views.sort((left, right) => (right.deliveredAt ?? right.failedAt ?? "").localeCompare(left.deliveredAt ?? left.failedAt ?? ""));
     if (scope === "available" && origin) return views.sort((left, right) => (left.distanceKm ?? Number.POSITIVE_INFINITY) - (right.distanceKm ?? Number.POSITIVE_INFINITY) || left.orderedAt.localeCompare(right.orderedAt));
     return views;
@@ -349,7 +367,7 @@ export class OrdersService {
   static async shipperDetail(id: string, shipperId: string, origin?: { latitude: number; longitude: number } | null) {
     const order = await prisma.purchase.findFirst({ where: { id, buyerUserId: { not: null }, OR: [{ status: "PENDING" }, { shipperId }] }, include: SHIPPER_ITEMS });
     if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
-    return shipperOrderView(order, origin);
+    return (await withOwnPhotos([order], [shipperOrderView(order, origin)], shipperId))[0];
   }
 
   /**
@@ -396,7 +414,7 @@ export class OrdersService {
    */
   static async accept(id: string, shipperId: string) {
     const order = await this.orderOf(id);
-    if (order.status === "SHIPPING" && order.shipperId === shipperId) return this.shipperView(id);
+    if (order.status === "SHIPPING" && order.shipperId === shipperId) return this.shipperView(id, shipperId);
     await prisma.$transaction(async (transaction) => {
       await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`shipper:${shipperId}`}))`;
       if ((await transaction.purchase.count({ where: { shipperId, status: "SHIPPING" } })) > 0) throw new AppError(409, "SHIPPER_BUSY", SHIPPER_BUSY_MESSAGE);
@@ -405,7 +423,7 @@ export class OrdersService {
     });
     const view = await this.orderOf(id);
     await notifyBuyer(view);
-    return this.shipperView(id);
+    return this.shipperView(id, shipperId);
   }
 
   /**
@@ -437,7 +455,7 @@ export class OrdersService {
       }
     });
     await notifyBuyer(order);
-    return this.shipperView(id);
+    return this.shipperView(id, shipperId);
   }
 
   /** Shipper who accepted it: could not deliver (→ FAILED, reason); Kho's "Đang giao" rows are removed. */
@@ -450,13 +468,13 @@ export class OrdersService {
     }
     await inventory(`/deliveries/${id}/cancel`, { familyId: order.familyId });
     await notifyBuyer(await this.orderOf(id));
-    return this.shipperView(id);
+    return this.shipperView(id, shipperId);
   }
 
   /** The order as the shipper sees it after an action (same shape as the shipper list / detail). */
-  private static async shipperView(id: string) {
+  private static async shipperView(id: string, shipperId: string) {
     const order = await prisma.purchase.findFirst({ where: { id }, include: SHIPPER_ITEMS });
     if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
-    return { ...shipperOrderView(order), shipperId: order.shipperId };
+    return { ...(await withOwnPhotos([order], [shipperOrderView(order)], shipperId))[0], shipperId: order.shipperId };
   }
 }

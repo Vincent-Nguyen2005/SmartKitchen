@@ -5,12 +5,13 @@ import type { AddressInfo } from "node:net";
 const mocks = vi.hoisted(() => ({
   prisma: {
     purchase: { findFirst: vi.fn(), updateMany: vi.fn(), findMany: vi.fn(), count: vi.fn() },
-    deliveryPhotoLog: { create: vi.fn() },
+    deliveryPhotoLog: { create: vi.fn(), findMany: vi.fn(), count: vi.fn() },
   },
 }));
 vi.mock("../lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import { adminDeliveryPhotoView, DeliveryPhotoService, deliveryPhotoRefusal } from "./delivery-photo.service";
+import { shipperMaySeePhoto } from "./delivery-photo-view";
 import { customerOrderView, mapPins, MAP_NEARBY_KM } from "./orders.service";
 import { periodRange, reconcile, shipperCashOf, type DeliveredOrder } from "./revenue.service";
 import shoppingListRouter from "../routes/shopping-list.route";
@@ -20,70 +21,92 @@ import { errorHandler } from "../middleware/error.middleware";
 const shipper = "44444444-4444-4444-8444-444444444444";
 const otherShipper = "44444444-4444-4444-8444-444444444445";
 const orderId = "66666666-6666-4666-8666-666666666666";
+const FILE = "f".repeat(32) + ".jpg";
 const JPEG_BODY = Buffer.from("--b\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"p.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8\xff\r\n--b--\r\n", "latin1");
+const MULTIPART = "multipart/form-data; boundary=b";
 
 const okFetch = (fileName = "a".repeat(32) + ".jpg") => vi.fn(async () => new Response(JSON.stringify({ success: true, data: { fileName } }), { status: 201, headers: { "content-type": "application/json" } }));
+const upload = (fetcher: ReturnType<typeof vi.fn>) => DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, MULTIPART, fetcher as unknown as typeof fetch);
 
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.prisma.purchase.updateMany.mockResolvedValue({ count: 1 });
   mocks.prisma.deliveryPhotoLog.create.mockResolvedValue({});
+  mocks.prisma.deliveryPhotoLog.findMany.mockResolvedValue([]);
 });
-afterEach(() => { vi.unstubAllGlobals(); clearShipperCache(); });
+afterEach(() => { vi.unstubAllGlobals(); clearShipperCache(); vi.useRealTimers(); });
 
-describe("proof-of-delivery photo: who may upload", () => {
-  it("only the order's own shipper, only while SHIPPING", () => {
+describe("proof-of-delivery photo: who may upload or replace it", () => {
+  it("the order's own shipper while SHIPPING and after DELIVERED; never CANCELLED / FAILED / PENDING; another shipper's order is 404", () => {
     expect(deliveryPhotoRefusal({ status: "SHIPPING", shipperId: shipper }, shipper)).toBeNull();
+    expect(deliveryPhotoRefusal({ status: "DELIVERED", shipperId: shipper }, shipper)).toBeNull();
+    expect(deliveryPhotoRefusal({ status: "FAILED", shipperId: shipper }, shipper)?.statusCode).toBe(409);
+    expect(deliveryPhotoRefusal({ status: "CANCELLED", shipperId: shipper }, shipper)?.statusCode).toBe(409);
     expect(deliveryPhotoRefusal({ status: "SHIPPING", shipperId: otherShipper }, shipper)?.statusCode).toBe(404);
+    expect(deliveryPhotoRefusal({ status: "DELIVERED", shipperId: otherShipper }, shipper)?.statusCode).toBe(404);
     expect(deliveryPhotoRefusal({ status: "PENDING", shipperId: null }, shipper)?.statusCode).toBe(404);
     expect(deliveryPhotoRefusal(null, shipper)?.statusCode).toBe(404);
-    expect(deliveryPhotoRefusal({ status: "DELIVERED", shipperId: shipper }, shipper)?.statusCode).toBe(409);
-    expect(deliveryPhotoRefusal({ status: "FAILED", shipperId: shipper }, shipper)?.statusCode).toBe(409);
   });
 
-  it("own SHIPPING order: forwarded to the storage with the internal key, saved on the order, audit-logged (UPLOAD, then REPLACE)", async () => {
-    mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ status: "SHIPPING", shipperId: shipper, deliveryPhotoFile: null });
+  it("own SHIPPING order: forwarded with the internal key, saved on the order, logged (UPLOAD); the shipper gets their photo URL back", async () => {
+    mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ id: orderId, status: "SHIPPING", shipperId: shipper, deliveryPhotoFile: null });
     const fetcher = okFetch();
-    const result = await DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, "multipart/form-data; boundary=b", fetcher as unknown as typeof fetch);
+    const result = await upload(fetcher);
     expect(result.hasDeliveryPhoto).toBe(true);
+    expect(result.deliveryPhoto.url).toMatch(new RegExp(`^/api/shopping-list/shipper/orders/${orderId}/delivery-photo\\?v=\\d+$`));
     const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toMatch(new RegExp(`/api/inventory/internal/delivery-photos/${orderId}$`));
     expect((init.headers as Record<string, string>)["x-internal-api-key"]).toBeTruthy();
-    expect((init.headers as Record<string, string>)["content-type"]).toBe("multipart/form-data; boundary=b");
-    expect(mocks.prisma.purchase.updateMany).toHaveBeenCalledWith({ where: { id: orderId, shipperId: shipper, status: "SHIPPING" }, data: { deliveryPhotoFile: "a".repeat(32) + ".jpg", deliveryPhotoAt: expect.any(Date) } });
+    expect((init.headers as Record<string, string>)["content-type"]).toBe(MULTIPART);
+    expect(mocks.prisma.purchase.updateMany).toHaveBeenCalledWith({ where: { id: orderId, shipperId: shipper, status: { in: ["SHIPPING", "DELIVERED"] } }, data: { deliveryPhotoFile: "a".repeat(32) + ".jpg", deliveryPhotoAt: expect.any(Date) } });
     expect(mocks.prisma.deliveryPhotoLog.create).toHaveBeenLastCalledWith({ data: { shipperId: shipper, orderId, action: "UPLOAD" } });
-
-    mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ status: "SHIPPING", shipperId: shipper, deliveryPhotoFile: "old.jpg" });
-    await DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, "multipart/form-data; boundary=b", okFetch() as unknown as typeof fetch);
-    expect(mocks.prisma.deliveryPhotoLog.create).toHaveBeenLastCalledWith({ data: { shipperId: shipper, orderId, action: "REPLACE" } });
   });
 
-  it("another shipper's order or a delivered one: refused before anything is stored", async () => {
+  it("replacing after DELIVERED has no time limit (months later) and is logged as REPLACE", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-06-01T03:00:00Z"));
+    mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ id: orderId, status: "DELIVERED", shipperId: shipper, deliveryPhotoFile: FILE, deliveredAt: new Date("2026-11-29T03:00:00Z") });
+    await upload(okFetch("b".repeat(32) + ".jpg"));
+    expect(mocks.prisma.deliveryPhotoLog.create).toHaveBeenLastCalledWith({ data: { shipperId: shipper, orderId, action: "REPLACE" } });
+    expect(mocks.prisma.purchase.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("another shipper's order, a CANCELLED or a FAILED one: refused before anything is stored", async () => {
     const fetcher = okFetch();
-    mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ status: "SHIPPING", shipperId: otherShipper, deliveryPhotoFile: null });
-    await expect(DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, "multipart/form-data; boundary=b", fetcher as unknown as typeof fetch)).rejects.toMatchObject({ statusCode: 404 });
-    mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ status: "DELIVERED", shipperId: shipper, deliveryPhotoFile: null });
-    await expect(DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, "multipart/form-data; boundary=b", fetcher as unknown as typeof fetch)).rejects.toMatchObject({ statusCode: 409 });
+    for (const order of [{ status: "SHIPPING", shipperId: otherShipper }, { status: "DELIVERED", shipperId: otherShipper }, { status: "CANCELLED", shipperId: shipper }, { status: "FAILED", shipperId: shipper }]) {
+      mocks.prisma.purchase.findFirst.mockResolvedValueOnce({ id: orderId, ...order, deliveryPhotoFile: null });
+      await expect(upload(fetcher)).rejects.toMatchObject({ statusCode: order.shipperId === otherShipper ? 404 : 409 });
+    }
     expect(fetcher).not.toHaveBeenCalled();
     expect(mocks.prisma.purchase.updateMany).not.toHaveBeenCalled();
     expect(mocks.prisma.deliveryPhotoLog.create).not.toHaveBeenCalled();
   });
 
-  it("the storage refuses the image (type / size): same status for the app, nothing saved; the order changed meanwhile: 409", async () => {
-    mocks.prisma.purchase.findFirst.mockResolvedValue({ status: "SHIPPING", shipperId: shipper, deliveryPhotoFile: null });
+  it("the storage refuses the image (type / size): same status, nothing saved; the order changed meanwhile: 409", async () => {
+    mocks.prisma.purchase.findFirst.mockResolvedValue({ id: orderId, status: "SHIPPING", shipperId: shipper, deliveryPhotoFile: null });
     const tooLarge = vi.fn(async () => new Response(JSON.stringify({ error: "PHOTO_TOO_LARGE", message: "too large" }), { status: 413 }));
-    await expect(DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, "multipart/form-data; boundary=b", tooLarge as unknown as typeof fetch)).rejects.toMatchObject({ statusCode: 413, code: "PHOTO_TOO_LARGE" });
+    await expect(upload(tooLarge)).rejects.toMatchObject({ statusCode: 413, code: "PHOTO_TOO_LARGE" });
     expect(mocks.prisma.purchase.updateMany).not.toHaveBeenCalled();
     mocks.prisma.purchase.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(DeliveryPhotoService.upload(orderId, shipper, JPEG_BODY, "multipart/form-data; boundary=b", okFetch() as unknown as typeof fetch)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(upload(okFetch())).rejects.toMatchObject({ statusCode: 409 });
   });
 });
 
 describe("proof-of-delivery photo: who may see it", () => {
-  it("admin detail carries the admin-only photo route; nothing when there is no photo", () => {
+  it("admin detail: the latest photo and 'Đã thay ảnh N lần' (uploads − 1); nothing without a photo", () => {
     const takenAt = new Date("2026-11-29T03:00:00Z");
-    expect(adminDeliveryPhotoView({ id: orderId, deliveryPhotoFile: "f.jpg", deliveryPhotoAt: takenAt })).toEqual({ url: `/api/shopping-list/admin/orders/${orderId}/delivery-photo?v=${takenAt.getTime()}`, takenAt: takenAt.toISOString() });
-    expect(adminDeliveryPhotoView({ id: orderId, deliveryPhotoFile: null, deliveryPhotoAt: null })).toBeNull();
+    expect(adminDeliveryPhotoView({ id: orderId, deliveryPhotoFile: "f.jpg", deliveryPhotoAt: takenAt }, 3)).toEqual({ url: `/api/shopping-list/admin/orders/${orderId}/delivery-photo?v=${takenAt.getTime()}`, takenAt: takenAt.toISOString(), replacements: 2 });
+    expect(adminDeliveryPhotoView({ id: orderId, deliveryPhotoFile: "f.jpg", deliveryPhotoAt: takenAt }, 1)?.replacements).toBe(0);
+    expect(adminDeliveryPhotoView({ id: orderId, deliveryPhotoFile: null, deliveryPhotoAt: null }, 0)).toBeNull();
+  });
+
+  it("the owning shipper sees only a photo they took on their own order", () => {
+    const order = { status: "DELIVERED", shipperId: shipper, deliveryPhotoFile: FILE };
+    expect(shipperMaySeePhoto(order, shipper, shipper)).toBe(true);
+    expect(shipperMaySeePhoto(order, otherShipper, shipper)).toBe(false); // taken by the shipper before an unassign
+    expect(shipperMaySeePhoto({ ...order, shipperId: otherShipper }, otherShipper, shipper)).toBe(false);
+    expect(shipperMaySeePhoto({ ...order, deliveryPhotoFile: null }, shipper, shipper)).toBe(false);
+    expect(shipperMaySeePhoto({ ...order, status: "FAILED" }, shipper, shipper)).toBe(false);
   });
 
   it("customer order views never include it", () => {
@@ -92,12 +115,13 @@ describe("proof-of-delivery photo: who may see it", () => {
     expect(JSON.stringify(view)).not.toMatch(/deliveryPhoto/);
   });
 
-  it("the admin photo route is ADMIN only; the upload route is SHIPPER only (role from the verified token)", async () => {
+  it("photo routes: admin route ADMIN only; shipper route only for the shipper who took it on their own order (404 otherwise); customers never", async () => {
     const as = (role: string, userId: string) => (req: Request, _res: Response, next: NextFunction) => { (req as Request & { authUser: unknown }).authUser = { userId, token: "t", role }; next(); };
     const server = await new Promise<import("node:http").Server>((resolve) => {
       const made = express()
         .use("/as-admin", as("ADMIN", "99999999-9999-4999-8999-999999999999"), shoppingListRouter)
         .use("/as-shipper", as("SHIPPER", shipper), shoppingListRouter)
+        .use("/as-other", as("SHIPPER", otherShipper), shoppingListRouter)
         .use("/as-user", as("USER", "33333333-3333-4333-8333-333333333333"), shoppingListRouter)
         .use(errorHandler)
         .listen(0, "127.0.0.1", () => resolve(made));
@@ -111,7 +135,8 @@ describe("proof-of-delivery photo: who may see it", () => {
       if (text.includes("/internal/shippers/")) return new Response(JSON.stringify({ active: true }), { status: 200 });
       return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xdb]), { status: 200 });
     }));
-    mocks.prisma.purchase.findFirst.mockResolvedValue({ deliveryPhotoFile: "f".repeat(32) + ".jpg", status: "DELIVERED", shipperId: shipper });
+    mocks.prisma.purchase.findFirst.mockResolvedValue({ deliveryPhotoFile: FILE, status: "DELIVERED", shipperId: shipper });
+    mocks.prisma.deliveryPhotoLog.findMany.mockResolvedValue([{ orderId, shipperId: shipper }]);
     try {
       const admin = await fetch(`${base}/as-admin/admin/orders/${orderId}/delivery-photo`);
       expect(admin.status).toBe(200);
@@ -119,11 +144,18 @@ describe("proof-of-delivery photo: who may see it", () => {
       expect(admin.headers.get("cache-control")).toBe("private, no-store");
       expect((await fetch(`${base}/as-shipper/admin/orders/${orderId}/delivery-photo`)).status).toBe(403);
       expect((await fetch(`${base}/as-user/admin/orders/${orderId}/delivery-photo`)).status).toBe(403);
-      const multipart = { method: "POST", body: new Uint8Array(JPEG_BODY), headers: { "content-type": "multipart/form-data; boundary=b" } };
+      // The owning shipper (who took it) may view it; another shipper and customers may not.
+      const own = await fetch(`${base}/as-shipper/shipper/orders/${orderId}/delivery-photo`);
+      expect(own.status).toBe(200);
+      expect(own.headers.get("cache-control")).toBe("private, no-store");
+      expect((await fetch(`${base}/as-other/shipper/orders/${orderId}/delivery-photo`)).status).toBe(404);
+      expect((await fetch(`${base}/as-user/shipper/orders/${orderId}/delivery-photo`)).status).toBe(403);
+      expect((await fetch(`${base}/as-admin/shipper/orders/${orderId}/delivery-photo`)).status).toBe(403);
+      // Uploads: shipper accounts only; another shipper's order is 404 and nothing is stored.
+      const multipart = { method: "POST", body: new Uint8Array(JPEG_BODY), headers: { "content-type": MULTIPART } };
       expect((await fetch(`${base}/as-user/shipper/orders/${orderId}/delivery-photo`, multipart)).status).toBe(403);
       expect((await fetch(`${base}/as-admin/shipper/orders/${orderId}/delivery-photo`, multipart)).status).toBe(403);
-      // The shipper's own route accepts it but the order is not theirs: 404, nothing stored.
-      mocks.prisma.purchase.findFirst.mockResolvedValue({ status: "SHIPPING", shipperId: otherShipper, deliveryPhotoFile: null });
+      mocks.prisma.purchase.findFirst.mockResolvedValue({ id: orderId, status: "SHIPPING", shipperId: otherShipper, deliveryPhotoFile: null });
       expect((await fetch(`${base}/as-shipper/shipper/orders/${orderId}/delivery-photo`, multipart)).status).toBe(404);
       expect(mocks.prisma.purchase.updateMany).not.toHaveBeenCalled();
     } finally {

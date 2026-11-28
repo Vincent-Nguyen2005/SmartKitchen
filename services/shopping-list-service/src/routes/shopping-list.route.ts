@@ -42,8 +42,9 @@ router.get("/shipper/orders/:id", ...shipper, ShoppingListController.shipperOrde
 router.post("/shipper/orders/:id/accept", ...shipper, ShoppingListController.acceptOrder);
 router.post("/shipper/orders/:id/deliver", ...shipper, ShoppingListController.deliverOrder);
 router.post("/shipper/orders/:id/fail", ...shipper, ShoppingListController.failOrder);
-// Proof-of-delivery photo (own SHIPPING orders; admins only see it), map pins, cash collected, Hồ sơ numbers.
+// Proof-of-delivery photo (own SHIPPING / DELIVERED orders; seen by admins and the shipper who took it), map pins, cash collected, Hồ sơ numbers.
 router.post("/shipper/orders/:id/delivery-photo", ...shipper, photoBody, ShoppingListController.uploadDeliveryPhoto);
+router.get("/shipper/orders/:id/delivery-photo", ...shipper, ShoppingListController.shipperDeliveryPhoto);
 router.get("/shipper/map", ...shipper, ShoppingListController.shipperMap);
 router.get("/shipper/cash", ...shipper, ShoppingListController.shipperCash);
 router.get("/shipper/profile", ...shipper, ShoppingListController.shipperProfile);

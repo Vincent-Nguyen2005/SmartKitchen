@@ -262,7 +262,7 @@ export class ShoppingListController {
     }
   }
 
-  /** Shipper: POST /shipper/orders/:id/delivery-photo (multipart, one image): proof of delivery, own SHIPPING order only. */
+  /** Shipper: POST /shipper/orders/:id/delivery-photo (multipart, one image): own order, SHIPPING or DELIVERED (any time). */
   static async uploadDeliveryPhoto(req: Request, res: Response, next: NextFunction) {
     try {
       const { id } = idParamSchema.parse(req.params);
@@ -281,6 +281,18 @@ export class ShoppingListController {
   static async adminDeliveryPhoto(req: Request, res: Response, next: NextFunction) {
     try {
       const photo = await DeliveryPhotoService.adminPhoto(idParamSchema.parse(req.params).id);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.type("image/jpeg").send(photo);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Owning shipper: GET /shipper/orders/:id/delivery-photo, the photo they took for their own order (404 otherwise). */
+  static async shipperDeliveryPhoto(req: Request, res: Response, next: NextFunction) {
+    try {
+      const photo = await DeliveryPhotoService.shipperPhoto(idParamSchema.parse(req.params).id, auth(req).authUser.userId);
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.type("image/jpeg").send(photo);

@@ -26,12 +26,12 @@ export const shipperApi = (accessToken: string | null) => {
     cash: async (period: CashPeriod, offset: number): Promise<ShipperCash> => (await api.get<{ data: ShipperCash }>(`/api/shopping-list/shipper/cash?period=${period}&offset=${offset}`)).data,
     /** Hồ sơ: my phone and delivered count. */
     profile: async (): Promise<{ delivered: number; phone: string | null }> => (await api.get<{ data: { delivered: number; phone: string | null } }>("/api/shopping-list/shipper/profile")).data,
-    /** Proof-of-delivery photo for one of my SHIPPING orders (replaces an earlier one). */
-    uploadDeliveryPhoto: async (id: string, photo: UploadPhoto): Promise<{ hasDeliveryPhoto: boolean }> => {
+    /** Proof-of-delivery photo for one of my orders, SHIPPING or DELIVERED (replaces an earlier one, no time limit). */
+    uploadDeliveryPhoto: async (id: string, photo: UploadPhoto): Promise<{ hasDeliveryPhoto: boolean; deliveryPhoto: { url: string; takenAt: string | null } | null }> => {
       const form = new FormData();
       await appendPhoto(form, photo, { isWeb: Platform.OS === "web", readBytes: (uri) => new File(uri).bytes() });
       const response = await gatewayFetch(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/delivery-photo`, { method: "POST", body: form, accessToken, timeoutMs: 60_000 });
-      const payload = await response.json().catch(() => ({})) as { data?: { hasDeliveryPhoto: boolean }; code?: string; message?: string };
+      const payload = await response.json().catch(() => ({})) as { data?: { hasDeliveryPhoto: boolean; deliveryPhoto: { url: string; takenAt: string | null } | null }; code?: string; message?: string };
       if (!response.ok || !payload.data) throw new ApiError(payload.message || `Yêu cầu thất bại (${response.status})`, response.status, undefined, payload.code);
       return payload.data;
     },

@@ -6,7 +6,7 @@ import {
   photoTarget, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, SHIPPER_BAR, SMS_MESSAGE, smsUrl, telUrl, type MapPin, type ShipperOrder,
   SHIPPER_TOP_TABS, topTabPress, normalizeVnPhone, phoneProblem, phoneSaveErrorText, acceptBlocked, activeOrder, ACCEPT_BLOCKED_TEXT,
 } from "./shipper";
-import { acceptConflictText } from "./shipper";
+import { acceptConflictText, canChangePhoto, photoActionLabels } from "./shipper";
 import { PHOTO_TOO_LARGE_MESSAGE } from "../inventory/photoUpload";
 
 const order = (id: string, status: ShipperOrder["status"], extra: Partial<ShipperOrder> = {}): ShipperOrder => ({
@@ -122,4 +122,12 @@ test("one active delivery: Nhận đơn disabled (with the short line) while an 
   // The server's refusal reads the same way; someone else taking the order keeps its own text.
   assert.equal(acceptConflictText("SHIPPER_BUSY"), "Bạn đang giao một đơn khác");
   assert.equal(acceptConflictText("ORDER_NOT_AVAILABLE"), "Đơn đã có người nhận.");
+});
+
+test("delivery photo: changeable while SHIPPING and any time after DELIVERED, never CANCELLED / FAILED; buttons once a photo exists", () => {
+  assert.deepEqual((["PENDING", "SHIPPING", "DELIVERED", "CANCELLED", "FAILED"] as const).map(canChangePhoto), [false, true, true, false, false]);
+  assert.deepEqual(photoActionLabels(false), { camera: "Chụp ảnh", library: "Chọn ảnh" });
+  assert.deepEqual(photoActionLabels(true), { camera: "Chụp lại", library: "Chọn ảnh khác" });
+  // The bar's photo button still targets my active order.
+  assert.deepEqual(photoTarget([order("d", "DELIVERED"), order("s", "SHIPPING")]), { kind: "one", order: order("s", "SHIPPING") });
 });

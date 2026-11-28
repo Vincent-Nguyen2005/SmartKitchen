@@ -10,7 +10,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoButtonText, placedText, smsUrl, telUrl,
+  ACCEPT_BLOCKED_TEXT, canChangePhoto, deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoButtonText, placedText, smsUrl, telUrl,
   type FailReason, type ShipperOrder, type ShipperScope,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -196,8 +196,8 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
                   <Text style={local.totalValue}>{formatVnd(order.codAmount)}</Text>
                 </View>
               </View>
-              {order.status === "SHIPPING" ? (
-                // Optional proof of delivery (admins only see it); "Đã giao" works without it.
+              {canChangePhoto(order.status) ? (
+                // Optional proof of delivery; can be changed while delivering and any time after (also from Lịch sử).
                 <View style={local.card}>
                   <View style={local.row}>
                     <AppIcon icon={order.hasDeliveryPhoto ? CheckCircle2 : Camera} size="sm" color={order.hasDeliveryPhoto ? colors.success : colors.primary} />
@@ -265,7 +265,7 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
           order={photoOpen ? order : null}
           accessToken={accessToken}
           onClose={() => setPhotoOpen(false)}
-          onSaved={() => { setPhotoOpen(false); setPhotoNotice(PHOTO_SAVED_TEXT); setOrder((current) => (current ? { ...current, hasDeliveryPhoto: true } : current)); onChanged(); }}
+          onSaved={(_id, photo) => { setPhotoOpen(false); setPhotoNotice(PHOTO_SAVED_TEXT); setOrder((current) => (current ? { ...current, hasDeliveryPhoto: true, deliveryPhoto: photo } : current)); onChanged(); }}
         />
         <ShipperRouteMap
           customer={routeOpen && order && hasPoint ? { latitude: order.latitude as number, longitude: order.longitude as number } : null}

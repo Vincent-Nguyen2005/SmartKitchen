@@ -14,7 +14,7 @@ import { orderTime } from "../shopping-cart/orders";
 import { amountText } from "../shopping-cart/unitDisplay";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  canCancel, canUnassign, cancelConfirm, HIGHLIGHT_MS, itemsLine, LIVE_REFRESH_MS, mergeLive, orderCardLabel, shortAddress, shouldRefreshNow, sortByLastChange,
+  canCancel, canUnassign, cancelConfirm, HIGHLIGHT_MS, itemsLine, LIVE_REFRESH_MS, mergeLive, orderCardLabel, replacedText, shortAddress, shouldRefreshNow, sortByLastChange,
   STATUS_TAGS, statusLabel, unassignConfirm, type AdminOrderDetail, type AdminOrderList, type AdminOrderStatus, type AdminOrderSummary, type TagTone,
 } from "./adminOrders";
 
@@ -259,6 +259,7 @@ function OrderSheet({ orderId, onClose, onChanged }: { orderId: string | null; o
                     <AuthImage url={order.deliveryPhoto.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng" style={local.proofImage} fallback={<View style={local.proofFallback}><AppIcon icon={ImageOff} size="md" color={colors.muted} /></View>} />
                   </Pressable>
                   {order.deliveryPhoto.takenAt ? <Text style={local.meta}>Chụp lúc {orderTime(order.deliveryPhoto.takenAt)}</Text> : null}
+                  {replacedText(order.deliveryPhoto.replacements) ? <Text style={local.meta}>{replacedText(order.deliveryPhoto.replacements)}</Text> : null}
                 </Section>
               ) : null}
               <Section title={`Hóa đơn · ${order.itemCount} món`}>

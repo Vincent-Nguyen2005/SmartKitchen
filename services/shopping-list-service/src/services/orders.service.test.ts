@@ -41,7 +41,9 @@ const mocks = vi.hoisted(() => {
   // Running checkout promotions (the service filters by date in the query; tests store only running ones).
   const checkoutPromotion = { findMany: vi.fn(async () => db.promotions) };
   // $executeRaw: the per-shipper advisory lock of accept (Postgres serializes it; nothing to do in memory).
-  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn(), $executeRaw: vi.fn(async () => 1) };
+  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn(), $executeRaw: vi.fn(async () => 1),
+    // Who took each order's current photo (latest first); none unless a test says so.
+    deliveryPhotoLog: { findMany: vi.fn(async () => [] as Array<{ orderId: string; shipperId: string }>) } };
   prisma.$transaction.mockImplementation(async (run: (tx: typeof prisma) => Promise<unknown>) => run(prisma));
   return { prisma, axios: { post: vi.fn(), get: vi.fn(async () => ({ data: { items: [] } })) } };
 });
@@ -199,7 +201,7 @@ describe("authorization", () => {
   it("the shipper sees delivery data and a receipt only (no family, buyer or other user data)", async () => {
     await place();
     const [order] = await OrdersService.shipperList(shipper, "available");
-    expect(Object.keys(order).sort()).toEqual(["codAmount", "deliveredAt", "deliveryAddress", "discountAmount", "distanceKm", "failReason", "failedAt", "hasDeliveryPhoto", "id", "itemCount", "items", "latitude", "longitude", "note", "orderedAt", "paymentMethod", "promotionName", "receiverName", "receiverPhone", "shippingAt", "status", "subtotal"]);
+    expect(Object.keys(order).sort()).toEqual(["codAmount", "deliveredAt", "deliveryAddress", "deliveryPhoto", "discountAmount", "distanceKm", "failReason", "failedAt", "hasDeliveryPhoto", "id", "itemCount", "items", "latitude", "longitude", "note", "orderedAt", "paymentMethod", "promotionName", "receiverName", "receiverPhone", "shippingAt", "status", "subtotal"]);
     expect(order).not.toHaveProperty("familyId");
     expect(order).not.toHaveProperty("buyerUserId");
     // Receipt: unit price after discount, the original when discounted, line total; COD = total.
@@ -392,10 +394,16 @@ describe("shipper phase B2", () => {
     Object.assign(db.orders[0], { deliveryPhotoFile: "a".repeat(32) + ".jpg", deliveryPhotoAt: new Date() });
     const [listed] = (await OrdersService.list(familyId)).items;
     expect(JSON.stringify(listed)).not.toMatch(/deliveryPhoto/);
-    // The shipper only learns that a photo exists.
+    // The shipper who took it gets their own photo through the shipper route (never the stored file name).
+    mocks.prisma.deliveryPhotoLog.findMany.mockResolvedValue([{ orderId: order.id, shipperId: shipper }]);
     const [mine] = await OrdersService.shipperList(shipper, "mine");
     expect(mine.hasDeliveryPhoto).toBe(true);
+    expect(mine.deliveryPhoto?.url).toMatch(new RegExp(`^/api/shopping-list/shipper/orders/${order.id}/delivery-photo\\?v=\\d+$`));
     expect(JSON.stringify(mine)).not.toMatch(/deliveryPhotoFile|a{32}\.jpg/);
+    // A shipper who took over the order later never sees the previous shipper's photo.
+    mocks.prisma.deliveryPhotoLog.findMany.mockResolvedValue([{ orderId: order.id, shipperId: otherShipper }]);
+    const [taken] = await OrdersService.shipperList(shipper, "mine");
+    expect(taken).toMatchObject({ hasDeliveryPhoto: false, deliveryPhoto: null });
     // A cancelled order (customer cancel) is returned without it as well.
     const second = await place();
     Object.assign(db.orders[1], { deliveryPhotoFile: "b".repeat(32) + ".jpg" });

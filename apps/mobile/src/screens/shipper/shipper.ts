@@ -31,8 +31,10 @@ export type ShipperOrder = {
   discountAmount?: number;
   itemCount: number;
   items: ShipperOrderLine[];
-  /** The shipper already took the proof-of-delivery photo (the photo itself is for admins only). */
+  /** I took the proof-of-delivery photo for this order (my own orders only). */
   hasDeliveryPhoto?: boolean;
+  /** My photo (shipper route, AuthImage); null / absent when I have none. Customers never get photos. */
+  deliveryPhoto?: { url: string; takenAt: string | null } | null;
 };
 
 export const SHIPPER_TABS: Array<{ value: ShipperScope; label: string }> = [
@@ -249,6 +251,11 @@ export const NO_SHIPPING_ORDER_TEXT = "Bạn chưa có đơn đang giao để ch
 /** "Chụp ảnh giao hàng" / "Chụp lại ảnh giao hàng" once a photo was taken. */
 export const photoButtonText = (order: Pick<ShipperOrder, "hasDeliveryPhoto">): string => (order.hasDeliveryPhoto ? "Chụp lại ảnh giao hàng" : "Chụp ảnh giao hàng");
 export const PHOTO_SAVED_TEXT = "Đã lưu ảnh giao hàng.";
+/** The photo can be taken or changed while being delivered and any time after delivery (not cancelled / failed). */
+export const canChangePhoto = (status: ShipperOrder["status"]): boolean => status === "SHIPPING" || status === "DELIVERED";
+/** Photo sheet buttons: "Chụp ảnh" / "Chọn ảnh", or "Chụp lại" / "Chọn ảnh khác" once there is a photo. */
+export const photoActionLabels = (hasPhoto: boolean): { camera: string; library: string } =>
+  hasPhoto ? { camera: "Chụp lại", library: "Chọn ảnh khác" } : { camera: "Chụp ảnh", library: "Chọn ảnh" };
 /** Upload failures: the order is no longer mine / being delivered, else the shared photo messages (size, type...). */
 export const deliveryPhotoErrorText = (error: unknown): string => {
   const status = (error as { status?: unknown } | null)?.status;

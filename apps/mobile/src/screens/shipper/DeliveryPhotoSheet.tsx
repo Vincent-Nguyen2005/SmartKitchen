@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { Camera, ImagePlus, MapPin } from "lucide-react-native";
-import { AppIcon, colors, radius, spacing, textStyles, touchTarget } from "../../theme";
+import { Camera, ImageOff, ImagePlus, MapPin, X } from "lucide-react-native";
+import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
+import AuthImage from "../../components/AuthImage";
 import { CAMERA_PERMISSION_TEXT, pickDeliveryPhoto } from "../inventory/inventoryPhoto";
-import { deliveryPhotoErrorText, photoButtonText, shortAddress, type ShipperOrder } from "./shipper";
+import { deliveryPhotoErrorText, photoActionLabels, photoButtonText, placedText, shortAddress, type ShipperOrder } from "./shipper";
 import { shipperApi } from "./shipperApi";
 
 type Props = {
@@ -11,19 +12,23 @@ type Props = {
   order: ShipperOrder | null;
   accessToken: string | null;
   onClose: () => void;
-  /** The photo is stored (the order now has one). */
-  onSaved: (orderId: string) => void;
+  /** The photo is stored (the order now has it). */
+  onSaved: (orderId: string, photo: { url: string; takenAt: string | null } | null) => void;
 };
 
 /**
  * "Chụp ảnh giao hàng" (optional proof of delivery): camera or library, resized on the phone (≤ 1024 px JPEG), stored
- * with the order. Only admins can see it; a new photo replaces the old one while the order is being delivered.
+ * with the order. With a photo already: shown (tap to enlarge) with "Chụp lại" / "Chọn ảnh khác". It can be changed
+ * while the order is being delivered and any time after delivery. Seen by admins and by me; never by the customer.
  */
 export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSaved }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { setError(null); setBusy(false); }, [order?.id]);
+  const [large, setLarge] = useState(false);
+  useEffect(() => { setError(null); setBusy(false); setLarge(false); }, [order?.id]);
+  const photo = order?.deliveryPhoto ?? null;
+  const labels = photoActionLabels(photo !== null);
 
   const take = async (source: "camera" | "library") => {
     if (!order || busy) return;
@@ -34,8 +39,8 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
     if (result.status === "error") { setError(result.message); return; }
     setBusy(true);
     try {
-      await api.uploadDeliveryPhoto(order.id, result.photo);
-      onSaved(order.id);
+      const saved = await api.uploadDeliveryPhoto(order.id, result.photo);
+      onSaved(order.id, saved.deliveryPhoto);
     } catch (caught) {
       setError(deliveryPhotoErrorText(caught));
     } finally {
@@ -54,17 +59,25 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
               <AppIcon icon={MapPin} size="sm" color={colors.primary} />
               <Text style={local.address} numberOfLines={2}>{shortAddress(order.deliveryAddress)}</Text>
             </View>
+            {photo ? (
+              <View style={local.photoRow}>
+                <Pressable accessibilityRole="imagebutton" accessibilityLabel="Ảnh giao hàng, chạm để phóng to" onPress={() => setLarge(true)} style={local.thumb}>
+                  <AuthImage url={photo.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng" style={local.thumbImage} fallback={<View style={local.thumbFallback}><AppIcon icon={ImageOff} size="md" color={colors.muted} /></View>} />
+                </Pressable>
+                <Text style={local.takenAt}>{photo.takenAt ? `Chụp lúc ${placedText(photo.takenAt)}` : "Ảnh hiện tại"}</Text>
+              </View>
+            ) : null}
             {busy ? (
               <View style={local.busy}><ActivityIndicator color={colors.primary} /><Text style={local.hintText}>Đang tải ảnh lên…</Text></View>
             ) : (
               <View style={local.actions}>
                 <Pressable accessibilityRole="button" onPress={() => void take("camera")} style={local.primary}>
                   <AppIcon icon={Camera} size="sm" color={colors.primaryText} />
-                  <Text style={local.primaryText}>Chụp ảnh</Text>
+                  <Text style={local.primaryText}>{labels.camera}</Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" onPress={() => void take("library")} style={local.secondary}>
                   <AppIcon icon={ImagePlus} size="sm" color={colors.primary} />
-                  <Text style={local.secondaryText}>Chọn ảnh</Text>
+                  <Text style={local.secondaryText}>{labels.library}</Text>
                 </Pressable>
               </View>
             )}
@@ -73,6 +86,14 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
           </View>
         ) : null}
       </View>
+      {photo ? (
+        <Modal animationType="fade" transparent visible={large} onRequestClose={() => setLarge(false)}>
+          <View style={local.viewer}>
+            <AuthImage url={photo.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng phóng to" style={local.large} resizeMode="contain" fallback={<ActivityIndicator color={colors.surface} />} />
+            <View style={local.viewerClose}><IconButton icon={X} accessibilityLabel="Đóng ảnh" color={colors.surface} onPress={() => setLarge(false)} /></View>
+          </View>
+        </Modal>
+      ) : null}
     </Modal>
   );
 }
@@ -84,6 +105,14 @@ const local = StyleSheet.create({
   row: { alignItems: "center", flexDirection: "row", gap: spacing.sm },
   address: { ...textStyles.label, flex: 1 },
   hintText: { ...textStyles.caption, flex: 1 },
+  photoRow: { alignItems: "center", flexDirection: "row", gap: spacing.md },
+  thumb: { borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, height: 96, overflow: "hidden", width: 96 },
+  thumbImage: { height: "100%", width: "100%" },
+  thumbFallback: { alignItems: "center", backgroundColor: colors.background, flex: 1, justifyContent: "center" },
+  takenAt: { ...textStyles.caption, flex: 1 },
+  viewer: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.92)", flex: 1, justifyContent: "center" },
+  large: { height: "80%", width: "100%" },
+  viewerClose: { position: "absolute", right: spacing.md, top: spacing.xl },
   busy: { alignItems: "center", flexDirection: "row", gap: spacing.md, justifyContent: "center", minHeight: 48 },
   actions: { flexDirection: "row", gap: spacing.sm },
   primary: { alignItems: "center", backgroundColor: colors.primary, borderRadius: radius.sm, flex: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: 48 },

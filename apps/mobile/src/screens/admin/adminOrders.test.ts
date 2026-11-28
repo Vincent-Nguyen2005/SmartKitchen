@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HIGHLIGHT_MS, itemsLine, LIVE_REFRESH_MS, mergeLive, orderCardLabel, shouldRefreshNow, sortByLastChange, STATUS_TAGS, statusLabel, type AdminOrderSummary } from "./adminOrders";
+import { HIGHLIGHT_MS, itemsLine, LIVE_REFRESH_MS, mergeLive, orderCardLabel, shouldRefreshNow, sortByLastChange, STATUS_TAGS, statusLabel, type AdminOrderSummary, replacedText } from "./adminOrders";
 
 const order = (id: string, status: AdminOrderSummary["status"], lastUpdatedAt: string, extra: Partial<AdminOrderSummary> = {}): AdminOrderSummary => ({
   id, status, purchasedAt: "2026-11-20T03:00:00Z", receiverName: "Lan", deliveryAddress: "12 Lê Lợi, Quận 1, TP. HCM", itemCount: 3, total: 171_000, discountAmount: 0, lastUpdatedAt, shipperName: null, ...extra,
@@ -59,4 +59,10 @@ test("live refresh runs every 15 s only while open, in front, no sheet, not typi
   assert.equal(shouldRefreshNow({ ...base, lastTypedAt: now - 1_000 }), false);
   assert.equal(shouldRefreshNow({ ...base, lastTypedAt: now - 3_000 }), true);
   assert.ok(HIGHLIGHT_MS <= 1_000);
+});
+
+test("admin delivery photo: 'Đã thay ảnh N lần' only when it was replaced", () => {
+  assert.equal(replacedText(undefined), null);
+  assert.equal(replacedText(0), null);
+  assert.equal(replacedText(2), "Đã thay ảnh 2 lần");
 });
