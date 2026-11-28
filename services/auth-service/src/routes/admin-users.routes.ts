@@ -52,7 +52,8 @@ export const createAdminUsersRouter = (prisma: PrismaClient): Router => {
       const [users, total] = await prisma.$transaction([
         prisma.user.findMany({
           where,
-          select: { id: true, email: true, fullName: true, role: true, isVerified: true, createdAt: true },
+          // avatarUrl: the Hồ sơ photo shown in the admin lists (no phone here).
+          select: { id: true, email: true, fullName: true, avatarUrl: true, role: true, isVerified: true, createdAt: true },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           skip: (page - 1) * limit,
           take: limit,
@@ -61,7 +62,7 @@ export const createAdminUsersRouter = (prisma: PrismaClient): Router => {
       ]);
       res.json({
         items: users.map((user) => ({
-          id: user.id, email: user.email, name: user.fullName,
+          id: user.id, email: user.email, name: user.fullName, avatarUrl: user.avatarUrl ?? null,
           role: user.role, emailVerified: user.isVerified, createdAt: user.createdAt,
         })),
         total, page, limit,

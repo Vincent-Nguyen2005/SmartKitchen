@@ -43,8 +43,9 @@ test("admin users API checks role, paginates and never returns credentials", asy
     });
     assert.equal(response.status, 200);
     const body = await response.json() as Record<string, unknown>;
-    assert.deepEqual(body, { items: [{ id: userId, email: "member@example.com", name: "Member", role: "USER",
+    assert.deepEqual(body, { items: [{ id: userId, email: "member@example.com", name: "Member", avatarUrl: "https://example.com/avatar.jpg", role: "USER",
       emailVerified: true, createdAt: "2026-01-01T00:00:00.000Z" }], total: 1, page: 2, limit: 10 });
+    assert.equal((findManyArgs?.select as Record<string, unknown>).phone, undefined);
     assert.equal(findManyArgs?.skip, 10);
     assert.equal(findManyArgs?.take, 10);
     assert.equal((findManyArgs?.where as { role?: string }).role, "USER");

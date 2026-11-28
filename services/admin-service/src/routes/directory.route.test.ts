@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, expect, it } from "vitest";
 import request from "supertest";
 import express from "express";
-import directoryRouter, { familyListView } from "./directory.route";
+import directoryRouter, { familyListView, userListView } from "./directory.route";
 
 const previous = {
   key: process.env.INTERNAL_API_KEY,
@@ -82,4 +82,30 @@ it("families: only id, name, member count and created date reach the admin (no o
   expect((familyListView({ items: [{ id: "f2", name: "X", createdAt: "2026-01-01T00:00:00.000Z", members: [{}, {}, {}] }] }).items as Array<{ memberCount: number }>)[0].memberCount).toBe(3);
   // Error bodies are not reshaped.
   expect(familyListView({ error: "NOT_FOUND" })).toEqual({ error: "NOT_FOUND" });
+});
+
+it("users: avatarUrl from auth-service is passed through (null when missing); nothing else new, no phone", async () => {
+  const upstream = createServer((_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ items: [
+      { id: "u1", email: "an@example.com", name: "An", role: "USER", emailVerified: true, createdAt: "2026-11-20T00:00:00.000Z", avatarUrl: "/api/inventory/avatars/u1/a.jpg", phone: "0900000000" },
+      { id: "s1", email: "ship@example.com", name: null, role: "SHIPPER", emailVerified: true, createdAt: "2026-11-21T00:00:00.000Z" },
+    ], total: 2, page: 1, limit: 20 }));
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  process.env.INTERNAL_API_KEY = "test-internal-key-with-more-than-32-characters";
+  process.env.AUTH_SERVICE_URL = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+  try {
+    const response = await request(express().use(directoryRouter)).get("/users").set(adminHeaders);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ items: [
+      { id: "u1", email: "an@example.com", name: "An", role: "USER", emailVerified: true, createdAt: "2026-11-20T00:00:00.000Z", avatarUrl: "/api/inventory/avatars/u1/a.jpg" },
+      { id: "s1", email: "ship@example.com", name: null, role: "SHIPPER", emailVerified: true, createdAt: "2026-11-21T00:00:00.000Z", avatarUrl: null },
+    ], total: 2, page: 1, limit: 20 });
+  } finally {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+  // Error bodies are not reshaped; a blank avatarUrl counts as none.
+  expect(userListView({ error: "SERVICE_UNAVAILABLE" })).toEqual({ error: "SERVICE_UNAVAILABLE" });
+  expect((userListView({ items: [{ id: "u2", avatarUrl: "  " }] }).items as Array<{ avatarUrl: unknown }>)[0].avatarUrl).toBeNull();
 });
