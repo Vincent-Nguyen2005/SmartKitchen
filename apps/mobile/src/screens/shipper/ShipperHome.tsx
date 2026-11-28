@@ -1,9 +1,9 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, AppState, FlatList, Linking, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Archive, Banknote, Camera, CircleUserRound, Clock3, Map as MapIcon, MapPin, Navigation, PackageCheck, Phone, RefreshCw, Truck, Wallet } from "lucide-react-native";
+import { Archive, Banknote, Camera, CircleUserRound, Clock3, History, Inbox, Map as MapIcon, MapPin, Navigation, PackageCheck, Phone, RefreshCw, Truck, Wallet } from "lucide-react-native";
 import { AppIcon, colors, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
-import { SegmentTabs } from "../../components/SegmentTabs";
+import { topTabStyles, TopTabButton } from "../../components/TopTab";
 import { CaptureBar, type CaptureBarAction } from "../../components/CaptureBar";
 import { useSession } from "../../services/session";
 import ShipperOrderDetail from "./ShipperOrderDetail";
@@ -12,14 +12,15 @@ import ShipperCash from "./ShipperCash";
 import ShipperProfileSheet from "./ShipperProfileSheet";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
 import {
-  codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TABS, shortAddress, telUrl,
-  type ShipperBarKey, type ShipperOrder, type ShipperScope,
+  codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
+  type ShipperBarKey, type ShipperOrder, type ShipperScope, type ShipperTopTab,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
 import { positionOnce } from "../../services/location";
 
 type Props = { onSignOut: () => void };
 const BAR_ICONS = { photo: Camera, map: MapIcon, cash: Wallet } as const;
+const TOP_TAB_ICONS: Record<ShipperTopTab, LucideIcon> = { available: Inbox, mine: Truck, history: History, profile: CircleUserRound };
 const BAR_ACTIONS: ReadonlyArray<CaptureBarAction<ShipperBarKey>> = SHIPPER_BAR.map((action) => ({ ...action, icon: BAR_ICONS[action.key] }));
 type Origin = { latitude: number; longitude: number } | null;
 const AUTO_REFRESH_MS = 30_000;
@@ -27,12 +28,12 @@ const AUTO_REFRESH_MS = 30_000;
 /**
  * The shipper shell (role SHIPPER): only orders. "Đơn chờ" (waiting, nearest first when the phone's location is
  * known, else oldest first; refreshed every 30 s while shown), "Đang giao" (mine), "Lịch sử" (mine, delivered or
- * failed, last 30 days). A card opens the order detail with the actions. Top bar: "Hồ sơ" (avatar, name, phone,
- * email, delivered count, Đăng xuất). Bottom bar (shared CaptureBar): Chụp ảnh (proof of delivery for a SHIPPING
+ * failed, last 30 days). A card opens the order detail with the actions. Top bar (shared TopTab look): Đơn chờ ·
+ * Đang giao · Lịch sử · Hồ sơ (the profile sheet: avatar, name, phone, email, delivered count, Đăng xuất). Bottom bar (shared CaptureBar): Chụp ảnh (proof of delivery for a SHIPPING
  * order) · Bản đồ · Tiền thu.
  */
 export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
-  const { user, accessToken } = useSession();
+  const { accessToken } = useSession();
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [scope, setScope] = useState<ShipperScope>("available");
   const [lists, setLists] = useState<Partial<Record<ShipperScope, ShipperOrder[]>>>({});
@@ -107,19 +108,23 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   return (
     // Bottom edge too: the bottom bar sits above the home indicator, and the list ends above the bar.
     <SafeAreaView style={local.screen} edges={["top", "bottom", "left", "right"]}>
-      <View style={local.header}>
-        <View style={local.headerIcon}><AppIcon icon={Truck} color={colors.primary} /></View>
-        <View style={local.headerText}>
-          <Text style={local.headerTitle} numberOfLines={1}>{user?.fullName?.trim() || "Người giao hàng"}</Text>
-          <Text style={local.headerSub}>Người giao hàng</Text>
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ" accessibilityState={{ expanded: profileOpen }} onPress={() => setProfileOpen(true)} style={local.profileItem}>
-          <AppIcon icon={CircleUserRound} size="md" color={colors.muted} />
-          <Text style={local.profileText}>Hồ sơ</Text>
-        </Pressable>
-      </View>
-      <View style={local.tabs}>
-        <SegmentTabs<ShipperScope> options={SHIPPER_TABS} value={scope} onChange={setScope} />
+      {/* Content starts right under the bar (no header block). */}
+      <View style={[topTabStyles.bar, local.topTabs]} accessibilityRole="tablist">
+        {SHIPPER_TOP_TABS.map((tab) => (
+          <TopTabButton
+            key={tab.key}
+            label={tab.label}
+            icon={TOP_TAB_ICONS[tab.key]}
+            flex={1}
+            role={tab.key === "profile" ? "button" : "tab"}
+            active={tab.key !== "profile" && tab.key === scope}
+            onPress={() => {
+              const next = topTabPress(scope, tab.key);
+              if (next.openProfile) setProfileOpen(true);
+              else setScope(next.scope);
+            }}
+          />
+        ))}
       </View>
       <FlatList
         ref={listRef}
@@ -279,12 +284,8 @@ function Skeleton(): React.JSX.Element {
 
 const local = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  header: { alignItems: "center", backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: 1, flexDirection: "row", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-  headerIcon: { alignItems: "center", backgroundColor: colors.primarySoft, borderRadius: radius.pill, height: 40, justifyContent: "center", width: 40 },
   headerText: { flex: 1, minWidth: 0 },
-  headerTitle: { ...textStyles.label },
-  headerSub: { ...textStyles.caption },
-  tabs: { backgroundColor: colors.surface, paddingBottom: spacing.sm, paddingHorizontal: spacing.lg },
+  topTabs: { flexDirection: "row" },
   content: { alignSelf: "center", maxWidth: 720, padding: spacing.lg, width: "100%" },
   card: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, padding: spacing.lg },
   pressed: { opacity: 0.75 },
@@ -301,8 +302,6 @@ const local = StyleSheet.create({
   chipSuccess: { backgroundColor: colors.successSoft },
   chipDanger: { backgroundColor: colors.dangerSoft },
   chipText: { ...textStyles.caption, fontWeight: "700" },
-  profileItem: { alignItems: "center", gap: 2, justifyContent: "center", minHeight: touchTarget, minWidth: touchTarget + 8 },
-  profileText: { ...textStyles.labelSmall, color: colors.muted, fontSize: 12, lineHeight: 15 },
   cardCall: { alignItems: "center", alignSelf: "flex-start", backgroundColor: colors.success, borderRadius: radius.pill, flexDirection: "row", gap: spacing.xs, marginTop: spacing.md, minHeight: touchTarget, paddingHorizontal: spacing.lg },
   cardCallText: { ...textStyles.labelSmall, color: colors.primaryText },
   notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, marginBottom: spacing.md, padding: spacing.md },

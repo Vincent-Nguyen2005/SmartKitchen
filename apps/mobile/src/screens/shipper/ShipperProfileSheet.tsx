@@ -1,18 +1,19 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { LogOut, Mail, PackageCheck, Phone, X } from "lucide-react-native";
-import { AppIcon, colors, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
+import { AppIcon, colors, fontFamily, radius, spacing, textStyles, touchTarget, typography, type LucideIcon } from "../../theme";
 import { useSession } from "../../services/session";
 import { useConfirm } from "../../components/ConfirmDialog";
 import ProfileHeader from "../profile/ProfileHeader";
-import { deliveredCountText } from "./shipper";
+import { deliveredCountText, normalizeVnPhone, phoneProblem, phoneSaveErrorText } from "./shipper";
 import { shipperApi } from "./shipperApi";
 
 type Props = { visible: boolean; onClose: () => void; onSignOut: () => void };
 
 /**
  * Hồ sơ for shippers (top bar "Hồ sơ"): the same header as users (avatar with Chụp ảnh / Chọn ảnh, name saved by
- * itself; avatar upload needs no family), phone, email, delivered count, and "Đăng xuất" with a confirm.
+ * itself; avatar upload needs no family), phone (editable, saved by itself like the name), email, delivered count,
+ * and "Đăng xuất" with a confirm.
  */
 export default function ShipperProfileSheet({ visible, onClose, onSignOut }: Props): React.JSX.Element {
   const { user, accessToken } = useSession();
@@ -47,7 +48,7 @@ export default function ShipperProfileSheet({ visible, onClose, onSignOut }: Pro
           </View>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={local.content}>
             <ProfileHeader />
-            <InfoRow icon={Phone} label="Số điện thoại" value={stats ? stats.phone ?? "Chưa có" : failed ? "Không tải được" : null} />
+            <PhoneField initial={user?.phone ?? stats?.phone ?? null} />
             <InfoRow icon={Mail} label="Email" value={user?.email ?? ""} />
             <InfoRow icon={PackageCheck} label="Đơn đã giao" value={stats ? deliveredCountText(stats.delivered) : failed ? "Không tải được" : null} />
             <Pressable accessibilityRole="button" accessibilityLabel="Đăng xuất" onPress={() => void signOut()} style={local.signOut}>
@@ -59,6 +60,83 @@ export default function ShipperProfileSheet({ visible, onClose, onSignOut }: Pro
         {dialog}
       </View>
     </Modal>
+  );
+}
+
+/** Typing pause after which the phone saves itself (also on blur / "done"), like the name. */
+const PHONE_SAVE_DELAY_MS = 1200;
+type SaveState = "idle" | "saving" | "saved" | "error";
+
+/**
+ * Phone number in Hồ sơ: Vietnamese mobile number, saved by itself (auth-service PATCH /me, normalized to 0xxxxxxxxx,
+ * refused when another account uses it). Customers see the new number on their SHIPPING orders, admins in Giao hàng.
+ */
+function PhoneField({ initial }: { initial: string | null }): React.JSX.Element {
+  const { updateProfile } = useSession();
+  const [value, setValue] = useState(initial ?? "");
+  const [state, setState] = useState<SaveState>("idle");
+  const [problem, setProblem] = useState<string | null>(null);
+  const saved = useRef(initial ?? "");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // The number arrived (or changed elsewhere): show it unless the user is typing another one.
+  useEffect(() => {
+    if (state !== "saving" && (initial ?? "") !== saved.current) {
+      saved.current = initial ?? "";
+      setValue(saved.current);
+    }
+  }, [initial, state]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  const save = async (text: string) => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const issue = phoneProblem(text);
+    setProblem(issue);
+    const normalized = normalizeVnPhone(text);
+    if (issue || !normalized || normalized === saved.current) return;
+    setState("saving");
+    try {
+      await updateProfile({ phone: normalized });
+      saved.current = normalized;
+      setValue(normalized);
+      setState("saved");
+    } catch (error) {
+      setState("error");
+      setProblem(phoneSaveErrorText(error));
+    }
+  };
+  const onChange = (text: string) => {
+    setValue(text);
+    setState("idle");
+    setProblem(null);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void save(text), PHONE_SAVE_DELAY_MS);
+  };
+
+  return (
+    <View style={local.row}>
+      <AppIcon icon={Phone} size="sm" color={colors.primary} />
+      <View style={local.flex}>
+        <Text style={local.label}>Số điện thoại</Text>
+        <TextInput
+          accessibilityLabel="Số điện thoại"
+          value={value}
+          onChangeText={onChange}
+          onBlur={() => void save(value)}
+          onSubmitEditing={() => void save(value)}
+          placeholder="0901 234 567"
+          placeholderTextColor={colors.muted}
+          keyboardType="phone-pad"
+          autoComplete="tel"
+          maxLength={20}
+          returnKeyType="done"
+          style={[local.input, problem && local.inputError]}
+        />
+        {problem || state === "saving" || state === "saved" ? (
+          <Text accessibilityLiveRegion="polite" style={[local.status, problem && local.error]}>{problem ?? (state === "saving" ? "Đang lưu…" : "Đã lưu")}</Text>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
@@ -86,6 +164,10 @@ const local = StyleSheet.create({
   label: { ...textStyles.labelSmall, color: colors.muted },
   value: { ...textStyles.body },
   loading: { alignSelf: "flex-start" },
+  input: { backgroundColor: colors.background, borderColor: colors.border, borderRadius: radius.sm, borderWidth: 1, color: colors.text, fontFamily, fontSize: typography.body.fontSize, marginTop: spacing.xs, minHeight: touchTarget, paddingHorizontal: spacing.md },
+  inputError: { borderColor: colors.danger },
+  status: { ...textStyles.caption, color: colors.muted, marginTop: spacing.xs },
+  error: { color: colors.danger },
   signOut: { alignItems: "center", borderTopColor: colors.border, borderTopWidth: 1, flexDirection: "row", gap: spacing.md, minHeight: 52, marginTop: spacing.sm },
   signOutText: { ...textStyles.label, color: colors.danger },
 });

@@ -39,7 +39,7 @@ type SessionContextValue = {
   verifyFamilyQr: (scanned: string) => Promise<{ family: { id: string; name: string }; membership: "none" | "this" | "other" }>;
   joinFamilyByQr: (scanned: string) => Promise<void>;
   /** Hồ sơ: saves the display name and/or avatar URL and updates `user`. */
-  updateProfile: (changes: { fullName?: string; avatarUrl?: string | null }) => Promise<void>;
+  updateProfile: (changes: { fullName?: string; avatarUrl?: string | null; phone?: string }) => Promise<void>;
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -267,7 +267,7 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
     await loadFamily();
   }, [loadFamily, withToken]);
 
-  const updateProfile = useCallback(async (changes: { fullName?: string; avatarUrl?: string | null }) => {
+  const updateProfile = useCallback(async (changes: { fullName?: string; avatarUrl?: string | null; phone?: string }) => {
     const result = await withToken((token) => authApi.updateMe(token, changes));
     setUser(result.user);
   }, [withToken]);

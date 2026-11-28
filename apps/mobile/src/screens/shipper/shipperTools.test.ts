@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   canGoNext, CASH_PERIODS, cashRangeText, cashTitle, deliveredCountText, deliveryPhotoErrorText, isPinMessage, NO_SHIPPING_ORDER_TEXT, photoButtonText,
   photoTarget, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, SHIPPER_BAR, SMS_MESSAGE, smsUrl, telUrl, type MapPin, type ShipperOrder,
+  SHIPPER_TOP_TABS, topTabPress, normalizeVnPhone, phoneProblem, phoneSaveErrorText,
 } from "./shipper";
 import { PHOTO_TOO_LARGE_MESSAGE } from "../inventory/photoUpload";
 
@@ -86,4 +87,26 @@ test("Tiền thu: periods, titles (cash collected, never income) and ‹ ›", (
   assert.equal(canGoNext(-1), true);
   assert.equal(deliveredCountText(12), "12 đơn đã giao");
   assert.equal(deliveredCountText(null), "—");
+});
+
+test("top bar: Đơn chờ · Đang giao · Lịch sử · Hồ sơ; Hồ sơ opens the sheet and keeps the list tab", () => {
+  assert.deepEqual(SHIPPER_TOP_TABS.map((tab) => tab.label), ["Đơn chờ", "Đang giao", "Lịch sử", "Hồ sơ"]);
+  assert.deepEqual(SHIPPER_TOP_TABS.map((tab) => tab.key), ["available", "mine", "history", "profile"]);
+  assert.deepEqual(topTabPress("mine", "profile"), { scope: "mine", openProfile: true });
+  assert.deepEqual(topTabPress("mine", "history"), { scope: "history", openProfile: false });
+  assert.deepEqual(topTabPress("history", "available"), { scope: "available", openProfile: false });
+});
+
+test("Hồ sơ phone: Vietnamese mobile numbers normalized to 0xxxxxxxxx; inline problems; server answers", () => {
+  assert.equal(normalizeVnPhone("0901 234 567"), "0901234567");
+  assert.equal(normalizeVnPhone("+84 901.234.567"), "0901234567");
+  assert.equal(normalizeVnPhone("84901234567"), "0901234567");
+  assert.equal(normalizeVnPhone("0123456789"), null);
+  assert.equal(normalizeVnPhone("12345"), null);
+  assert.equal(phoneProblem(""), "Nhập số điện thoại.");
+  assert.match(phoneProblem("123") ?? "", /không hợp lệ/);
+  assert.equal(phoneProblem("0901 234 567"), null);
+  assert.equal(phoneSaveErrorText({ status: 409, code: "PHONE_TAKEN" }), "Số điện thoại đã được sử dụng");
+  assert.match(phoneSaveErrorText({ status: 400, code: "INVALID_PHONE" }), /không hợp lệ/);
+  assert.match(phoneSaveErrorText({ status: 0 }), /Chưa lưu được/);
 });

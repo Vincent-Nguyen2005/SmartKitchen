@@ -297,6 +297,20 @@ describe("shipper phase B2", () => {
     expect(JSON.stringify(shown)).not.toContain("x@example.com");
   });
 
+  it("a shipper's new phone number shows on the customer's SHIPPING order at once (profiles are read fresh, never cached)", async () => {
+    process.env.INTERNAL_API_KEY = "k".repeat(40);
+    const order = await place();
+    let phone = "0911111111";
+    mocks.axios.post.mockImplementation(async (url: string) => (String(url).includes("/profiles")
+      ? { data: { items: [{ id: shipper, name: "Anh Tài", phone }] } }
+      : { data: { success: true, data: {} } }));
+    await OrdersService.accept(order.id, shipper);
+    expect((await OrdersService.list(familyId)).items[0].shipper).toEqual({ name: "Anh Tài", phone: "0911111111" });
+    phone = "0922222222"; // changed in Hồ sơ (auth-service PATCH /me)
+    expect((await OrdersService.list(familyId)).items[0].shipper).toEqual({ name: "Anh Tài", phone: "0922222222" });
+    expect((await OrdersService.shipperProfile(shipper)).phone).toBe("0922222222");
+  });
+
   it("customer endpoints never return the proof-of-delivery photo (admins only), even when the order has one", async () => {
     const order = await place();
     expect(order).not.toHaveProperty("deliveryPhotoFile");

@@ -156,11 +156,12 @@ export const authApi = {
   }, accessToken),
   me: (accessToken: string) => request<{ user: AuthUser }>(AUTH_BASE_URL, "/me", { method: "GET" }, accessToken),
   /** Hồ sơ: display name (1-50 characters) and/or avatar (an URL from inventoryApi.uploadAvatar, or null). */
-  updateMe: (accessToken: string, changes: { fullName?: string; avatarUrl?: string | null }) =>
+  updateMe: (accessToken: string, changes: { fullName?: string; avatarUrl?: string | null; phone?: string }) =>
     request<{ user: AuthUser }>(AUTH_BASE_URL, "/me", { method: "PATCH", body: JSON.stringify(changes) }, accessToken),
 };
 
-export type AuthUser = { id: string; email: string; fullName: string | null; avatarUrl: string | null; role: string; isVerified: boolean };
+/** phone: own number (shipper accounts; editable in their Hồ sơ). */
+export type AuthUser = { id: string; email: string; fullName: string | null; avatarUrl: string | null; role: string; isVerified: boolean; phone?: string | null };
 
 /** POST /families/qr: the token (as QR text) lives while the owner's sheet is open, 10 minutes at most. */
 export type FamilyQr = { token: string; payload: string; expiresAt: string; family: { id: string; name: string } };

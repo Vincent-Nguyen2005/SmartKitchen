@@ -41,6 +41,33 @@ export const SHIPPER_TABS: Array<{ value: ShipperScope; label: string }> = [
   { value: "history", label: "Lịch sử" },
 ];
 
+/** Top bar (shared TopTab look): the three lists, then "Hồ sơ" (opens the profile sheet, not a list). */
+export type ShipperTopTab = ShipperScope | "profile";
+export const SHIPPER_TOP_TABS: Array<{ key: ShipperTopTab; label: string }> = [...SHIPPER_TABS.map((tab) => ({ key: tab.value as ShipperTopTab, label: tab.label })), { key: "profile", label: "Hồ sơ" }];
+/** A tap on the top bar: a list tab switches the list; "Hồ sơ" opens the sheet and keeps the list where it was. */
+export const topTabPress = (current: ShipperScope, key: ShipperTopTab): { scope: ShipperScope; openProfile: boolean } =>
+  key === "profile" ? { scope: current, openProfile: true } : { scope: key, openProfile: false };
+
+/** Hồ sơ phone field (same rule as auth-service): "+84 901.234.567" → "0901234567"; null when not a VN mobile number. */
+export const normalizeVnPhone = (value: string): string | null => {
+  const compact = value.trim().replace(/[\s.-]/g, "");
+  const local = compact.startsWith("+84") ? `0${compact.slice(3)}` : /^84\d{9}$/.test(compact) ? `0${compact.slice(2)}` : compact;
+  return /^0(?:3|5|7|8|9|2\d)\d{8}$/.test(local) ? local : null;
+};
+/** Inline problem for the phone field; null when it can be saved. */
+export const phoneProblem = (value: string): string | null => {
+  if (!value.trim()) return "Nhập số điện thoại.";
+  return normalizeVnPhone(value) ? null : "Số điện thoại không hợp lệ (ví dụ 0901 234 567).";
+};
+/** Server answer for a phone save → the inline message. */
+export const phoneSaveErrorText = (error: unknown): string => {
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
+  if (status === 409 || code === "PHONE_TAKEN") return "Số điện thoại đã được sử dụng";
+  if (status === 400 || code === "INVALID_PHONE") return "Số điện thoại không hợp lệ (ví dụ 0901 234 567).";
+  if (status === 403) return "Tài khoản này không đổi được số điện thoại.";
+  return "Chưa lưu được số điện thoại. Thử lại nhé.";
+};
+
 /** "Không giao được" reasons; "Khác" needs a typed reason. */
 export const FAIL_REASONS = ["Không liên lạc được", "Sai địa chỉ", "Khách từ chối nhận", "Khác"] as const;
 export type FailReason = (typeof FAIL_REASONS)[number];

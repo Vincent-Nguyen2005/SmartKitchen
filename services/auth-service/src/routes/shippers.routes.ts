@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { PrismaClient, Role } from ".prisma/client-auth";
 import { z } from "zod";
+import { normalizeVnPhone, phoneVariants, PHONE_INVALID_MESSAGE, PHONE_TAKEN_MESSAGE } from "../phone";
 import { requireInternalKey } from "./internal-key";
 import { hashPassword } from "../services/password";
 import { isDatabaseUnavailable } from "../database-error";
@@ -17,8 +18,8 @@ const PASSWORD = z.string().min(8, "Mật khẩu tối thiểu 8 ký tự").max(
   (value) => /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value),
   "Mật khẩu cần có chữ hoa, chữ thường và số",
 );
-const VN_PHONE = /^(?:\+84|84|0)(?:3|5|7|8|9|2\d)\d{8}$/;
-const phone = z.string().trim().transform((value) => value.replace(/[\s.-]/g, "")).refine((value) => VN_PHONE.test(value), "Số điện thoại không hợp lệ");
+// One stored form (0xxxxxxxxx), the same rule as Hồ sơ (PATCH /me).
+const phone = z.string().trim().transform((value) => normalizeVnPhone(value) ?? "").refine((value) => value !== "", PHONE_INVALID_MESSAGE);
 const createBody = z.object({
   name: z.string().trim().min(1, "Nhập tên").max(100),
   phone,
@@ -74,6 +75,7 @@ export const createShippersRouter = (prisma: PrismaClient): Router => {
     const { name, phone: phoneNumber, email, password } = parsed.data;
     try {
       if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) return fail(res, 409, "EMAIL_TAKEN", "Email đã được dùng cho tài khoản khác");
+      if (await prisma.user.findFirst({ where: { phone: { in: phoneVariants(phoneNumber) } }, select: { id: true } })) return fail(res, 409, "PHONE_TAKEN", PHONE_TAKEN_MESSAGE);
       const user = await prisma.user.create({
         data: { email, fullName: name, phone: phoneNumber, passwordHash: await hashPassword(password), role: Role.SHIPPER, isVerified: true },
         select: SELECT,

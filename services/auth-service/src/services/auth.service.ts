@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import { Prisma, PrismaClient, Role, User } from ".prisma/client-auth";
 import { MailService, MailServiceError } from "./mail.service";
 import { hashPassword } from "./password";
+import { normalizeVnPhone, phoneVariants, PHONE_INVALID_MESSAGE, PHONE_TAKEN_MESSAGE } from "../phone";
 
 /**
  * Token lifetimes. The access token stays short-lived; the refresh token is long-lived and sliding: every refresh
@@ -42,7 +43,8 @@ export class AuthServiceError extends Error {
 export const isOwnAvatarUrl = (userId: string, url: string): boolean =>
   /^\/api\/inventory\/avatars\/([0-9a-f-]{36})\/[a-f0-9]{32}\.jpg$/.exec(url)?.[1] === userId.toLowerCase();
 
-export type PublicUser = Pick<User, "id" | "email" | "fullName" | "avatarUrl" | "role" | "isVerified">;
+/** phone: the user's own number (set for shipper accounts; shown and edited in their Hồ sơ). */
+export type PublicUser = Pick<User, "id" | "email" | "fullName" | "avatarUrl" | "role" | "isVerified" | "phone">;
 
 export type AuthResult = {
   accessToken: string;
@@ -283,8 +285,8 @@ export class AuthService {
    * Hồ sơ: display name and avatar of the signed-in user. The avatar is a photo stored by inventory-service (same
    * storage as Kho photos) under this user's own path; null removes it. Returns null when the user does not exist.
    */
-  async updateProfile(userId: string, changes: { fullName?: string; avatarUrl?: string | null }): Promise<PublicUser | null> {
-    const data: { fullName?: string; avatarUrl?: string | null } = {};
+  async updateProfile(userId: string, changes: { fullName?: string; avatarUrl?: string | null; phone?: string }): Promise<PublicUser | null> {
+    const data: { fullName?: string; avatarUrl?: string | null; phone?: string } = {};
     if (changes.fullName !== undefined) data.fullName = changes.fullName;
     if (changes.avatarUrl !== undefined) {
       if (changes.avatarUrl !== null && !isOwnAvatarUrl(userId, changes.avatarUrl)) throw new AuthServiceError("Avatar must be a photo uploaded by this user", "INVALID_AVATAR_URL");
@@ -292,8 +294,22 @@ export class AuthService {
     }
     const existing = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!existing) return null;
+    if (changes.phone !== undefined) {
+      // Only shipper accounts have a phone in Hồ sơ (customers see it on their orders); other roles cannot set one.
+      if (existing.role !== "SHIPPER") throw new AuthServiceError("Only shipper accounts can change their phone number", "PHONE_SHIPPER_ONLY");
+      const phone = normalizeVnPhone(changes.phone);
+      if (!phone) throw new AuthServiceError(PHONE_INVALID_MESSAGE, "INVALID_PHONE");
+      if (phone !== existing.phone) {
+        const taken = await this.prisma.user.findFirst({ where: { phone: { in: phoneVariants(phone) }, id: { not: userId } }, select: { id: true } });
+        if (taken) throw new AuthServiceError(PHONE_TAKEN_MESSAGE, "PHONE_TAKEN");
+        data.phone = phone;
+      }
+    }
     if (Object.keys(data).length === 0) return this.toPublicUser(existing);
-    return this.toPublicUser(await this.prisma.user.update({ where: { id: userId }, data }));
+    const updated = await this.prisma.user.update({ where: { id: userId }, data });
+    // Audit line without the number itself.
+    if (data.phone !== undefined) console.info("[auth-service] shipper phone number changed (PATCH /me)");
+    return this.toPublicUser(updated);
   }
 
   async getUser(userId: string): Promise<PublicUser | null> {
@@ -329,8 +345,8 @@ export class AuthService {
   }
 
   private toPublicUser(user: User): PublicUser {
-    const { id, email, fullName, avatarUrl, role, isVerified } = user;
-    return { id, email, fullName, avatarUrl, role, isVerified };
+    const { id, email, fullName, avatarUrl, role, isVerified, phone } = user;
+    return { id, email, fullName, avatarUrl, role, isVerified, phone: phone ?? null };
   }
   private hashRefreshToken(token: string): string {
     return createHash("sha256").update(token).digest("hex");

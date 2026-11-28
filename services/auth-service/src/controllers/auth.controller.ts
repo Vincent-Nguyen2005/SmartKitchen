@@ -32,11 +32,15 @@ const registerSchema = credentialsSchema.extend({
   }
 });
 
-/** PATCH /me (Hồ sơ): display name 1-50 characters after trimming; avatarUrl: own uploaded photo or null. */
+/**
+ * PATCH /me (Hồ sơ): display name 1-50 characters after trimming; avatarUrl: own uploaded photo or null; phone:
+ * shipper accounts only (Vietnamese mobile number, stored as 0xxxxxxxxx, unique; 403 for other roles).
+ */
 export const updateMeSchema = z.object({
   fullName: z.string().trim().min(1, "Tên không được để trống").max(50, "Tên tối đa 50 ký tự").optional(),
   avatarUrl: z.string().max(200).nullable().optional(),
-}).strict().refine((body) => body.fullName !== undefined || body.avatarUrl !== undefined, { message: "Nothing to update" });
+  phone: z.string().max(20, "Số điện thoại không hợp lệ").optional(),
+}).strict().refine((body) => body.fullName !== undefined || body.avatarUrl !== undefined || body.phone !== undefined, { message: "Nothing to update" });
 
 const googleRequestSchema = z.object({
   idToken: z.string().min(1).optional(),
@@ -436,6 +440,9 @@ export class AuthController {
       OTP_RESEND_COOLDOWN: 429,
       INVALID_RESET_CODE: 400,
       INVALID_AVATAR_URL: 400,
+      INVALID_PHONE: 400,
+      PHONE_TAKEN: 409,
+      PHONE_SHIPPER_ONLY: 403,
     };
     const statusCode = statusByCode[error.code] ?? 500;
     if (error.code === "OTP_RESEND_COOLDOWN") {
