@@ -1,12 +1,22 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { ShoppingListController } from "../controllers/shopping-list.controller";
 import { requireActiveShipper, requireAdmin, requireShipper } from "../middleware/auth.middleware";
+import { DELIVERY_PHOTO_MAX_BODY } from "../services/delivery-photo.service";
+
+/** The proof-of-delivery photo body (multipart, one image ≤ 5 MB plus the part headers); forwarded as is. */
+const photoBody = (req: express.Request, res: express.Response, next: express.NextFunction) =>
+  express.raw({ type: "multipart/form-data", limit: DELIVERY_PHOTO_MAX_BODY })(req, res, (error?: unknown) => {
+    if (!error) return next();
+    const status = (error as { status?: number }).status === 413 ? 413 : 400;
+    res.status(status).json({ success: false, code: status === 413 ? "PHOTO_TOO_LARGE" : "INVALID_UPLOAD", message: status === 413 ? "Ảnh phải nhỏ hơn 5 MB." : "Không đọc được ảnh." });
+  });
 
 const router = Router();
 
 // Quản trị › Đơn hàng and Doanh thu (ADMIN only; order actions are in OrderAuditLog).
 router.get("/admin/orders", requireAdmin, ShoppingListController.adminOrders);
 router.get("/admin/orders/:id", requireAdmin, ShoppingListController.adminOrder);
+router.get("/admin/orders/:id/delivery-photo", requireAdmin, ShoppingListController.adminDeliveryPhoto);
 router.post("/admin/orders/:id/cancel", requireAdmin, ShoppingListController.adminCancelOrder);
 router.post("/admin/orders/:id/unassign", requireAdmin, ShoppingListController.adminUnassignOrder);
 router.get("/admin/revenue", requireAdmin, ShoppingListController.adminRevenue);
@@ -32,6 +42,11 @@ router.get("/shipper/orders/:id", ...shipper, ShoppingListController.shipperOrde
 router.post("/shipper/orders/:id/accept", ...shipper, ShoppingListController.acceptOrder);
 router.post("/shipper/orders/:id/deliver", ...shipper, ShoppingListController.deliverOrder);
 router.post("/shipper/orders/:id/fail", ...shipper, ShoppingListController.failOrder);
+// Proof-of-delivery photo (own SHIPPING orders; admins only see it), map pins, cash collected, Hồ sơ numbers.
+router.post("/shipper/orders/:id/delivery-photo", ...shipper, photoBody, ShoppingListController.uploadDeliveryPhoto);
+router.get("/shipper/map", ...shipper, ShoppingListController.shipperMap);
+router.get("/shipper/cash", ...shipper, ShoppingListController.shipperCash);
+router.get("/shipper/profile", ...shipper, ShoppingListController.shipperProfile);
 router.post("/items", ShoppingListController.addItem);
 router.post("/items/ensure", ShoppingListController.ensureItems);
 router.post("/checkout", ShoppingListController.checkout);

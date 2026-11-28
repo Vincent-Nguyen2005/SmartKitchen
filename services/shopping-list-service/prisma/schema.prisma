@@ -108,6 +108,10 @@ model Purchase {
   cancelledAt     DateTime?
   failedAt        DateTime?
   failReason      String?
+  /// Proof-of-delivery photo ("Ảnh giao hàng"): file name stored by inventory-service (internal API), set by the
+  /// order's shipper while SHIPPING; shown to admins only, never returned to the family.
+  deliveryPhotoFile String?
+  deliveryPhotoAt   DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @default(now()) @updatedAt
   items           ShoppingItem[]
@@ -194,6 +198,18 @@ model OrderAuditLog {
   orderId     String   @db.Uuid
   metadata    Json?
   createdAt   DateTime @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+/// Proof-of-delivery photo uploads by shippers (who, which order, first photo or a replacement).
+model DeliveryPhotoLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  shipperId String   @db.Uuid
+  orderId   String   @db.Uuid
+  /// UPLOAD (first photo) or REPLACE.
+  action    String
+  createdAt DateTime @default(now())
 
   @@index([orderId, createdAt])
 }

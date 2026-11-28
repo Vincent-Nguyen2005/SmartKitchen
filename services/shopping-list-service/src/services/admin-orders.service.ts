@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma";
 import { AppError } from "../lib/app-error";
 import { inventory, notifyBuyer, shipperProfiles, type OrderStatus } from "./orders.service";
+import { adminDeliveryPhotoView } from "./delivery-photo.service";
 
 /**
  * Quản trị › "Đơn hàng": every delivery order across families (ADMIN only, routes in shopping-list.route.ts).
@@ -9,7 +10,8 @@ import { inventory, notifyBuyer, shipperProfiles, type OrderStatus } from "./ord
  *   the shipper's name once SHIPPING / DELIVERED. Every update of an order row is a status transition (updateMany with
  *   the status in the WHERE), so the row's `updatedAt` is that time (no new column). Only delivery orders (they have a
  *   delivery address); single-item direct purchases are not orders.
- * - detail: lines with prices, promotion, totals, address, receiver, shipper name / phone, status timeline, reason.
+ * - detail: lines with prices, promotion, totals, address, receiver, shipper name / phone, status timeline, reason,
+ *   and the proof-of-delivery photo link when the shipper took one ("Ảnh giao hàng"; admins only).
  * - cancel (PENDING only): the customer's cancel — Kho "Đang giao" rows removed, the order notice says "Đơn hàng đã hủy".
  * - unassign ("Gỡ người giao", SHIPPING only): back to PENDING without a shipper; the order notice says the order is
  *   waiting for another shipper (Kho keeps its "Đang giao" rows: the order is still coming).
@@ -90,6 +92,8 @@ export class AdminOrdersService {
       itemCount: order.itemCount, failReason: order.failReason,
       shipper: order.shipperId ? { name: profile?.name ?? null, phone: profile?.phone ?? null } : null,
       timeline: timelineOf(order),
+      // "Ảnh giao hàng": admins only (loaded from the admin photo route); null when the shipper took none.
+      deliveryPhoto: adminDeliveryPhotoView(order),
       items: order.items.map((line) => ({
         id: line.id, name: line.name, quantity: line.quantity, unit: line.unit, unitLabel: line.unitLabel, unitPrice: line.paidUnitPrice,
         originalUnitPrice: line.discountPercent && line.unitPrice !== null && line.paidUnitPrice !== null && line.unitPrice > line.paidUnitPrice ? line.unitPrice : null,

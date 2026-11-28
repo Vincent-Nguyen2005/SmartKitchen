@@ -30,10 +30,11 @@ const passwordBody = z.object({ password: PASSWORD });
 const idParam = z.object({ id: z.string().uuid() });
 const listQuery = z.object({ q: z.string().trim().max(200).optional() });
 
-type ShipperRow = { id: string; email: string; fullName: string | null; phone: string | null; disabledAt: Date | null; createdAt: Date };
-const SELECT = { id: true, email: true, fullName: true, phone: true, disabledAt: true, createdAt: true } as const;
+type ShipperRow = { id: string; email: string; fullName: string | null; phone: string | null; avatarUrl?: string | null; disabledAt: Date | null; createdAt: Date };
+const SELECT = { id: true, email: true, fullName: true, phone: true, avatarUrl: true, disabledAt: true, createdAt: true } as const;
+/** avatarUrl: the shipper's Hồ sơ photo (admin Giao hàng list; initials while null). */
 export const shipperView = (user: ShipperRow) => ({
-  id: user.id, name: user.fullName, phone: user.phone, email: user.email, active: user.disabledAt === null, createdAt: user.createdAt,
+  id: user.id, name: user.fullName, phone: user.phone, email: user.email, avatarUrl: user.avatarUrl ?? null, active: user.disabledAt === null, createdAt: user.createdAt,
 });
 
 const fail = (res: Response, status: number, error: string, message: string, details?: unknown): void => {

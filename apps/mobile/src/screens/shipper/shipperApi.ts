@@ -1,5 +1,10 @@
+import { Platform } from "react-native";
+import { File } from "expo-file-system";
 import { createGatewayClient, GatewayApiError } from "../notifications/gatewayApi";
-import type { ShipperOrder, ShipperScope } from "./shipper";
+import { ApiError, gatewayFetch } from "../../services/api";
+import { appendPhoto } from "../inventory/photoUpload";
+import type { UploadPhoto } from "../inventory/inventoryApi";
+import type { CashPeriod, MapPin, ShipperCash, ShipperOrder, ShipperScope } from "./shipper";
 
 /** shopping-list-service shipper API (SHIPPER role + active account; the server checks both). */
 type Origin = { latitude: number; longitude: number } | null;
@@ -15,6 +20,21 @@ export const shipperApi = (accessToken: string | null) => {
     accept: async (id: string) => (await api.post<{ data: { order: ShipperOrder } }>(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/accept`)).data.order,
     deliver: async (id: string) => (await api.post<{ data: { order: ShipperOrder } }>(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/deliver`)).data.order,
     fail: async (id: string, reason: string) => (await api.post<{ data: { order: ShipperOrder } }>(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/fail`, { reason })).data.order,
+    /** "Bản đồ": my SHIPPING orders and nearby waiting orders (the position is used for distances, never stored). */
+    map: async (origin: Origin): Promise<MapPin[]> => (await api.get<{ data: { pins: MapPin[] } }>(`/api/shopping-list/shipper/map${origin ? `?${at(origin)}` : ""}`)).data.pins,
+    /** "Tiền thu": my delivered orders' COD in the period (Vietnam days). */
+    cash: async (period: CashPeriod, offset: number): Promise<ShipperCash> => (await api.get<{ data: ShipperCash }>(`/api/shopping-list/shipper/cash?period=${period}&offset=${offset}`)).data,
+    /** Hồ sơ: my phone and delivered count. */
+    profile: async (): Promise<{ delivered: number; phone: string | null }> => (await api.get<{ data: { delivered: number; phone: string | null } }>("/api/shopping-list/shipper/profile")).data,
+    /** Proof-of-delivery photo for one of my SHIPPING orders (replaces an earlier one). */
+    uploadDeliveryPhoto: async (id: string, photo: UploadPhoto): Promise<{ hasDeliveryPhoto: boolean }> => {
+      const form = new FormData();
+      await appendPhoto(form, photo, { isWeb: Platform.OS === "web", readBytes: (uri) => new File(uri).bytes() });
+      const response = await gatewayFetch(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/delivery-photo`, { method: "POST", body: form, accessToken, timeoutMs: 60_000 });
+      const payload = await response.json().catch(() => ({})) as { data?: { hasDeliveryPhoto: boolean }; code?: string; message?: string };
+      if (!response.ok || !payload.data) throw new ApiError(payload.message || `Yêu cầu thất bại (${response.status})`, response.status, undefined, payload.code);
+      return payload.data;
+    },
   };
 };
 

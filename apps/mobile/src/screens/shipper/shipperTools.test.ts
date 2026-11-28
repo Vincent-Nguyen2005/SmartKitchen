@@ -1,0 +1,89 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  canGoNext, CASH_PERIODS, cashRangeText, cashTitle, deliveredCountText, deliveryPhotoErrorText, isPinMessage, NO_SHIPPING_ORDER_TEXT, photoButtonText,
+  photoTarget, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, SHIPPER_BAR, SMS_MESSAGE, smsUrl, telUrl, type MapPin, type ShipperOrder,
+} from "./shipper";
+import { PHOTO_TOO_LARGE_MESSAGE } from "../inventory/photoUpload";
+
+const order = (id: string, status: ShipperOrder["status"], extra: Partial<ShipperOrder> = {}): ShipperOrder => ({
+  id, status, orderedAt: "2026-11-29T01:00:00.000Z", shippingAt: null, deliveredAt: null, failedAt: null, failReason: null,
+  deliveryAddress: "12 Lê Lợi, Bến Nghé, Quận 1", latitude: 10.77, longitude: 106.7, distanceKm: null, receiverName: "Lan", receiverPhone: "0901 234 567",
+  note: null, paymentMethod: "COD", codAmount: 186000, itemCount: 2, items: [], ...extra,
+});
+
+test("bottom bar: Chụp ảnh · Bản đồ (centre, prominent) · Tiền thu, like the user capture bar", () => {
+  assert.deepEqual(SHIPPER_BAR.map((action) => action.label), ["Chụp ảnh", "Bản đồ", "Tiền thu"]);
+  assert.deepEqual(SHIPPER_BAR.map((action) => Boolean(action.primary)), [false, true, false]);
+  assert.deepEqual(SHIPPER_BAR.map((action) => action.key), ["photo", "map", "cash"]);
+});
+
+test("Chụp ảnh in the bar: no SHIPPING order → a message; one → that order; several → pick one", () => {
+  assert.deepEqual(photoTarget([order("a", "PENDING"), order("b", "DELIVERED")]), { kind: "none" });
+  assert.match(NO_SHIPPING_ORDER_TEXT, /chưa có đơn đang giao/);
+  const one = photoTarget([order("a", "SHIPPING"), order("b", "PENDING")]);
+  assert.equal(one.kind === "one" && one.order.id, "a");
+  const several = photoTarget([order("a", "SHIPPING"), order("b", "SHIPPING")]);
+  assert.deepEqual(several.kind === "pick" && several.orders.map((entry) => entry.id), ["a", "b"]);
+  assert.equal(photoButtonText({ hasDeliveryPhoto: false }), "Chụp ảnh giao hàng");
+  assert.equal(photoButtonText({ hasDeliveryPhoto: true }), "Chụp lại ảnh giao hàng");
+});
+
+test("photo upload errors: not my order / no longer being delivered / size, in Vietnamese", () => {
+  assert.equal(deliveryPhotoErrorText({ status: 404 }), "Không tìm thấy đơn hàng của bạn.");
+  assert.equal(deliveryPhotoErrorText({ status: 409 }), "Đơn không còn ở trạng thái đang giao.");
+  assert.equal(deliveryPhotoErrorText({ status: 413 }), PHOTO_TOO_LARGE_MESSAGE);
+});
+
+test("calling: tel: keeps the digits; Nhắn tin opens sms: with the prefilled text (iOS & / Android ?)", () => {
+  assert.equal(telUrl("0901 234 567"), "tel:0901234567");
+  assert.equal(SMS_MESSAGE, "Shipper SmartKitchen đang giao đơn hàng của bạn.");
+  assert.equal(smsUrl("0901 234 567", "android"), `sms:0901234567?body=${encodeURIComponent(SMS_MESSAGE)}`);
+  assert.equal(smsUrl("+84 901.234.567", "ios"), `sms:+84901234567&body=${encodeURIComponent(SMS_MESSAGE)}`);
+});
+
+test("Bản đồ: pin card (address, COD, distance; Nhận đơn only for waiting orders) and tap messages", () => {
+  const mine: MapPin = { id: "m", kind: "mine", deliveryAddress: "12 Lê Lợi", latitude: 10.77, longitude: 106.7, codAmount: 186000, distanceKm: 1.24 };
+  const waiting: MapPin = { ...mine, id: "p", kind: "pending", deliveryAddress: null, distanceKm: null };
+  assert.deepEqual(pinCard(mine), { title: "12 Lê Lợi", cod: "Thu 186.000đ", distance: "1,2 km", canAccept: false, badge: "Đang giao" });
+  assert.deepEqual(pinCard(waiting), { title: "Chưa có địa chỉ", cod: "Thu 186.000đ", distance: null, canAccept: true, badge: "Đơn chờ" });
+  assert.equal(pinIndexFrom("pin:1", 2), 1);
+  assert.equal(pinIndexFrom("pin:2", 2), null);
+  assert.equal(pinIndexFrom("10.77,106.7", 2), null);
+  assert.equal(isPinMessage("pin:0"), true);
+  assert.equal(isPinMessage("<script>"), false);
+});
+
+test("Bản đồ page: orange mine, grey waiting, blue me only with a position; numbers only (no addresses in the page)", () => {
+  const pins: MapPin[] = [
+    { id: "m", kind: "mine", deliveryAddress: "12 Lê Lợi <b>", latitude: 10.77, longitude: 106.7, codAmount: 1, distanceKm: null },
+    { id: "p", kind: "pending", deliveryAddress: "5 Hai Bà Trưng", latitude: 10.78, longitude: 106.71, codAmount: 1, distanceKm: null },
+  ];
+  const withMe = pinsMapHtml(pins, { latitude: 10.76, longitude: 106.69 });
+  assert.match(withMe, new RegExp(PIN_COLORS.mine));
+  assert.match(withMe, new RegExp(PIN_COLORS.pending));
+  assert.match(withMe, new RegExp(PIN_COLORS.me));
+  assert.equal(withMe.includes("Lê Lợi"), false);
+  assert.equal(withMe.includes("Hai Bà Trưng"), false);
+  assert.match(withMe, /send\('pin:' \+ m\[2\]\)/);
+  assert.equal(pinsMapHtml(pins, null).includes(PIN_COLORS.me), false);
+});
+
+test("Tiền thu: periods, titles (cash collected, never income) and ‹ ›", () => {
+  assert.deepEqual(CASH_PERIODS.map((period) => period.label), ["Hôm nay", "7 ngày", "Tháng này"]);
+  const today = { kind: "today" as const, offset: 0, firstDay: "2026-11-29", lastDay: "2026-11-29" };
+  assert.equal(cashTitle(today), "Tiền đã thu hôm nay");
+  assert.equal(cashRangeText(today), "29/11/2026");
+  assert.equal(cashTitle({ ...today, offset: -1, firstDay: "2026-11-28", lastDay: "2026-11-28" }), "Tiền đã thu ngày 28/11");
+  const week = { kind: "7d" as const, offset: 0, firstDay: "2026-11-23", lastDay: "2026-11-29" };
+  assert.equal(cashRangeText(week), "23/11 – 29/11/2026");
+  assert.equal(cashTitle({ kind: "month", offset: -1, firstDay: "2026-10-01", lastDay: "2026-10-31" }), "Tiền đã thu tháng 10/2026");
+  for (const period of [today, week, { kind: "month" as const, offset: 0, firstDay: "2026-11-01", lastDay: "2026-11-30" }]) {
+    assert.equal(/thu nhập|income/i.test(cashTitle(period)), false);
+  }
+  assert.equal(canGoNext(0), false);
+  assert.equal(canGoNext(-1), true);
+  assert.equal(deliveredCountText(12), "12 đơn đã giao");
+  assert.equal(deliveredCountText(null), "—");
+});

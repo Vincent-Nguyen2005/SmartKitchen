@@ -20,6 +20,8 @@ export type AdminOrderDetail = {
   subtotal: number; promotionName: string | null; discountAmount: number; total: number; codAmount: number; itemCount: number; failReason: string | null;
   shipper: { name: string | null; phone: string | null } | null;
   timeline: Array<{ status: AdminOrderStatus; at: string }>;
+  /** Proof-of-delivery photo taken by the shipper (admins only; loaded with AuthImage); null when none. */
+  deliveryPhoto?: { url: string; takenAt: string | null } | null;
   items: Array<{ id: string; name: string; quantity: number; unit: string; unitLabel: string | null; unitPrice: number | null; originalUnitPrice: number | null; lineTotal: number | null }>;
 };
 

@@ -198,7 +198,7 @@ describe("authorization", () => {
   it("the shipper sees delivery data and a receipt only (no family, buyer or other user data)", async () => {
     await place();
     const [order] = await OrdersService.shipperList(shipper, "available");
-    expect(Object.keys(order).sort()).toEqual(["codAmount", "deliveredAt", "deliveryAddress", "discountAmount", "distanceKm", "failReason", "failedAt", "id", "itemCount", "items", "latitude", "longitude", "note", "orderedAt", "paymentMethod", "promotionName", "receiverName", "receiverPhone", "shippingAt", "status", "subtotal"]);
+    expect(Object.keys(order).sort()).toEqual(["codAmount", "deliveredAt", "deliveryAddress", "discountAmount", "distanceKm", "failReason", "failedAt", "hasDeliveryPhoto", "id", "itemCount", "items", "latitude", "longitude", "note", "orderedAt", "paymentMethod", "promotionName", "receiverName", "receiverPhone", "shippingAt", "status", "subtotal"]);
     expect(order).not.toHaveProperty("familyId");
     expect(order).not.toHaveProperty("buyerUserId");
     // Receipt: unit price after discount, the original when discounted, line total; COD = total.
@@ -295,6 +295,23 @@ describe("shipper phase B2", () => {
     expect(shown).toMatchObject({ status: "SHIPPING", shipper: { name: "Anh Tài", phone: "0912345678" } });
     expect(shown).not.toHaveProperty("shipperId");
     expect(JSON.stringify(shown)).not.toContain("x@example.com");
+  });
+
+  it("customer endpoints never return the proof-of-delivery photo (admins only), even when the order has one", async () => {
+    const order = await place();
+    expect(order).not.toHaveProperty("deliveryPhotoFile");
+    await OrdersService.accept(order.id, shipper);
+    Object.assign(db.orders[0], { deliveryPhotoFile: "a".repeat(32) + ".jpg", deliveryPhotoAt: new Date() });
+    const [listed] = (await OrdersService.list(familyId)).items;
+    expect(JSON.stringify(listed)).not.toMatch(/deliveryPhoto/);
+    // The shipper only learns that a photo exists.
+    const [mine] = await OrdersService.shipperList(shipper, "mine");
+    expect(mine.hasDeliveryPhoto).toBe(true);
+    expect(JSON.stringify(mine)).not.toMatch(/deliveryPhotoFile|a{32}\.jpg/);
+    // A cancelled order (customer cancel) is returned without it as well.
+    const second = await place();
+    Object.assign(db.orders[1], { deliveryPhotoFile: "b".repeat(32) + ".jpg" });
+    expect(JSON.stringify(await OrdersService.cancel(second.id, familyId))).not.toMatch(/deliveryPhoto/);
   });
 });
 

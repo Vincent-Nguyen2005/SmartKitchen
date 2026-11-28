@@ -69,7 +69,9 @@ test("shipper accounts: admin-only (internal key), validated, password hashed an
 
     const created = await api.call("POST", "/admin/shippers", { name: "Nguyễn Văn An", phone: "090 123 4567", email: "An@Example.com", password: PASSWORD });
     assert.equal(created.status, 201);
-    assert.deepEqual(Object.keys(created.body.shipper).sort(), ["active", "createdAt", "email", "id", "name", "phone"]);
+    assert.deepEqual(Object.keys(created.body.shipper).sort(), ["active", "avatarUrl", "createdAt", "email", "id", "name", "phone"]);
+    // A new shipper has no Hồ sơ photo yet: initials in the admin list.
+    assert.equal(created.body.shipper.avatarUrl, null);
     assert.equal(created.text.includes(PASSWORD), false);
     assert.equal(created.text.toLowerCase().includes("hash"), false);
     const row = db.users[0];

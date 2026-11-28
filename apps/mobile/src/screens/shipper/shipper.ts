@@ -3,6 +3,7 @@
  */
 import { formatVnd } from "../../services/format";
 import { amountText } from "../shopping-cart/unitDisplay";
+import { photoUploadErrorMessage } from "../inventory/photoUpload";
 
 export type ShipperScope = "available" | "mine" | "history";
 export type ShipperOrderLine = { name: string; quantity: number; unit: string; unitLabel: string | null; unitPrice: number | null; originalUnitPrice: number | null; lineTotal: number | null };
@@ -30,6 +31,8 @@ export type ShipperOrder = {
   discountAmount?: number;
   itemCount: number;
   items: ShipperOrderLine[];
+  /** The shipper already took the proof-of-delivery photo (the photo itself is for admins only). */
+  hasDeliveryPhoto?: boolean;
 };
 
 export const SHIPPER_TABS: Array<{ value: ShipperScope; label: string }> = [
@@ -81,6 +84,12 @@ export const placedText = (iso: string, now: Date = new Date()): string => {
 
 /** tel: link with the digits only. */
 export const telUrl = (phone: string): string => `tel:${phone.replace(/[^\d+]/g, "")}`;
+
+/** "Nhắn tin": the prefilled SMS text. */
+export const SMS_MESSAGE = "Shipper SmartKitchen đang giao đơn hàng của bạn.";
+/** sms: link with the digits only and the prefilled text (iOS reads "&body=", Android "?body="). */
+export const smsUrl = (phone: string, platform: string): string =>
+  `sms:${phone.replace(/[^\d+]/g, "")}${platform === "ios" ? "&" : "?"}body=${encodeURIComponent(SMS_MESSAGE)}`;
 
 /**
  * Links that open the device's map app with directions, in order of preference: the native scheme (Android geo:,
@@ -182,3 +191,114 @@ ${line ? `L.polyline([${line}], { color: '#2F6B5F', weight: 5, opacity: 0.85${ro
 if (bounds.length > 1) map.fitBounds(bounds, { padding: [48, 48] }); else map.setView(bounds[0], 16);
 </script></body></html>`;
 };
+
+// ---------------------------------------------------------------------------------------------------------------
+// Bottom bar, Hồ sơ, proof-of-delivery photo, Bản đồ, Tiền thu.
+
+export type ShipperBarKey = "photo" | "map" | "cash";
+/** Bottom bar (shared CaptureBar): Chụp ảnh · Bản đồ (centre, prominent) · Tiền thu. */
+export const SHIPPER_BAR: ReadonlyArray<{ key: ShipperBarKey; label: string; primary?: boolean }> = [
+  { key: "photo", label: "Chụp ảnh" },
+  { key: "map", label: "Bản đồ", primary: true },
+  { key: "cash", label: "Tiền thu" },
+];
+
+/** "Chụp ảnh" in the bar: which SHIPPING order the photo is for (none → a message, several → pick one). */
+export type PhotoTarget = { kind: "none" } | { kind: "one"; order: ShipperOrder } | { kind: "pick"; orders: ShipperOrder[] };
+export const photoTarget = (orders: readonly ShipperOrder[]): PhotoTarget => {
+  const shipping = orders.filter((order) => order.status === "SHIPPING");
+  if (shipping.length === 0) return { kind: "none" };
+  return shipping.length === 1 ? { kind: "one", order: shipping[0] } : { kind: "pick", orders: shipping };
+};
+export const NO_SHIPPING_ORDER_TEXT = "Bạn chưa có đơn đang giao để chụp ảnh giao hàng.";
+/** "Chụp ảnh giao hàng" / "Chụp lại ảnh giao hàng" once a photo was taken. */
+export const photoButtonText = (order: Pick<ShipperOrder, "hasDeliveryPhoto">): string => (order.hasDeliveryPhoto ? "Chụp lại ảnh giao hàng" : "Chụp ảnh giao hàng");
+export const PHOTO_SAVED_TEXT = "Đã lưu ảnh giao hàng.";
+/** Upload failures: the order is no longer mine / being delivered, else the shared photo messages (size, type...). */
+export const deliveryPhotoErrorText = (error: unknown): string => {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 404) return "Không tìm thấy đơn hàng của bạn.";
+  if (status === 409) return "Đơn không còn ở trạng thái đang giao.";
+  if (status === 403) return "Tài khoản người giao hàng đã bị khóa hoặc không có quyền.";
+  return photoUploadErrorMessage(error);
+};
+
+/** "12 đơn đã giao". */
+export const deliveredCountText = (count: number | null): string => (count === null ? "—" : `${count} đơn đã giao`);
+
+// Bản đồ ---------------------------------------------------------------------------------------------------------
+export type MapPin = { id: string; kind: "mine" | "pending"; deliveryAddress: string | null; latitude: number; longitude: number; codAmount: number; distanceKm: number | null };
+/** Pin colours: my SHIPPING orders orange, waiting orders grey; my position blue. */
+export const PIN_COLORS = { mine: "#E8772E", pending: "#8A8F98", me: "#2F80ED" } as const;
+/** The small card for a tapped pin: address, COD amount, distance; "Nhận đơn" only for waiting orders. */
+export const pinCard = (pin: MapPin): { title: string; cod: string; distance: string | null; canAccept: boolean; badge: string } => ({
+  title: pin.deliveryAddress?.trim() || "Chưa có địa chỉ",
+  cod: codText(pin.codAmount),
+  distance: distanceText(pin.distanceKm),
+  canAccept: pin.kind === "pending",
+  badge: pin.kind === "mine" ? "Đang giao" : "Đơn chờ",
+});
+export const isPinMessage = (data: string): boolean => /^pin:\d{1,4}$/.test(data);
+/** "pin:3" from the map page → 3; null for anything else or out of range. */
+export const pinIndexFrom = (data: string, count: number): number | null => {
+  if (!isPinMessage(data)) return null;
+  const index = Number(data.slice(4));
+  return index < count ? index : null;
+};
+
+/**
+ * Leaflet page with every pin (orange: mine, grey: waiting) and the shipper's blue dot (only with a position). A tap
+ * posts "pin:<index>". Only numbers and fixed colours go into the page (no addresses).
+ */
+export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null): string => {
+  const num = (value: number) => Number(value).toFixed(6);
+  const markers = pins.map((pin, index) => `[${num(pin.latitude)},${num(pin.longitude)},${index},'${pin.kind === "mine" ? PIN_COLORS.mine : PIN_COLORS.pending}']`).join(",");
+  const center = me ?? pins[0] ?? { latitude: 10.7769, longitude: 106.7009 };
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script>
+var map = L.map('map', { zoomControl: true }).setView([${num(center.latitude)}, ${num(center.longitude)}], 14);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+function send(text) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text); else if (window.parent) window.parent.postMessage(text, '*'); }
+var bounds = [];
+[${markers}].forEach(function (m) {
+  var marker = L.circleMarker([m[0], m[1]], { radius: 11, color: '#ffffff', weight: 3, fillColor: m[3], fillOpacity: 1 }).addTo(map);
+  marker.on('click', function () { send('pin:' + m[2]); });
+  bounds.push([m[0], m[1]]);
+});
+${me ? `L.circleMarker([${num(me.latitude)}, ${num(me.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.me}', fillOpacity: 1 }).addTo(map);
+bounds.push([${num(me.latitude)}, ${num(me.longitude)}]);` : ""}
+if (bounds.length > 1) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+</script></body></html>`;
+};
+
+// Tiền thu -------------------------------------------------------------------------------------------------------
+export type CashPeriod = "today" | "7d" | "month";
+export const CASH_PERIODS: Array<{ value: CashPeriod; label: string }> = [
+  { value: "today", label: "Hôm nay" },
+  { value: "7d", label: "7 ngày" },
+  { value: "month", label: "Tháng này" },
+];
+export type ShipperCash = {
+  period: { kind: CashPeriod; offset: number; firstDay: string; lastDay: string };
+  total: number;
+  orders: number;
+  deliveries: Array<{ id: string; deliveredAt: string; receiverName: string | null; amount: number }>;
+};
+const dayMonth = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+/**
+ * Header of "Tiền thu" (cash collected on delivery and handed over to the company; never called income): "Tiền đã thu
+ * hôm nay" etc. for the current period, else the dates.
+ */
+export const cashTitle = (period: ShipperCash["period"]): string => {
+  if (period.offset === 0) return period.kind === "today" ? "Tiền đã thu hôm nay" : period.kind === "7d" ? "Tiền đã thu 7 ngày qua" : "Tiền đã thu tháng này";
+  if (period.kind === "today") return `Tiền đã thu ngày ${dayMonth(period.firstDay)}`;
+  if (period.kind === "7d") return `Tiền đã thu ${dayMonth(period.firstDay)} – ${dayMonth(period.lastDay)}`;
+  return `Tiền đã thu tháng ${Number(period.firstDay.slice(5, 7))}/${period.firstDay.slice(0, 4)}`;
+};
+/** "29/11/2026" or "24/11 – 30/11/2026" for the ‹ › row. */
+export const cashRangeText = (period: ShipperCash["period"]): string =>
+  period.firstDay === period.lastDay ? `${dayMonth(period.firstDay)}/${period.firstDay.slice(0, 4)}` : `${dayMonth(period.firstDay)} – ${dayMonth(period.lastDay)}/${period.lastDay.slice(0, 4)}`;
+/** › is disabled on the current period (no future periods). */
+export const canGoNext = (offset: number): boolean => offset < 0;

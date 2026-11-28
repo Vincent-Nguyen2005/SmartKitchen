@@ -1,24 +1,14 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import { House } from "lucide-react-native";
-import { AppIcon, AppText, colors, radius, spacing, touchTarget } from "../../theme";
+import { AppIcon, AppText, colors, spacing, touchTarget } from "../../theme";
 import { Badge } from "../notifications/ui";
-import { displayName, initial, userRoleBadge, type AdminFamilySummary, type AdminUser } from "./directoryApi";
+import { displayName, userRoleBadge, type AdminFamilySummary, type AdminUser } from "./directoryApi";
 import { familyFacts } from "./familyView";
 import UserAvatar from "../../components/UserAvatar";
 import { userAvatarProps } from "./userAvatar";
 
-type AvatarProps = { name: string | null; email: string | null };
 const AVATAR_SIZE = touchTarget - 4;
-
-/** Initial-letter avatar; decorative (the name next to it is what screen readers read). */
-export function Avatar({ name, email }: AvatarProps): React.JSX.Element {
-  return (
-    <View style={local.avatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <AppText variant="label" color={colors.primary}>{initial({ name, email })}</AppText>
-    </View>
-  );
-}
 
 type UserRowProps = { user: AdminUser };
 
@@ -64,14 +54,6 @@ export const directoryStyles = StyleSheet.create({
 });
 
 const local = StyleSheet.create({
-  avatar: {
-    alignItems: "center",
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.pill,
-    height: AVATAR_SIZE,
-    justifyContent: "center",
-    width: AVATAR_SIZE,
-  },
   row: { alignItems: "center", flexDirection: "row", gap: spacing.md, minHeight: touchTarget, paddingVertical: spacing.sm },
   text: { flex: 1, minWidth: 0 },
   badgeColumn: { alignItems: "flex-end", minWidth: 112 },

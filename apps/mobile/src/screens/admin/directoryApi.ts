@@ -43,8 +43,6 @@ export const userRoleBadge: Record<UserRole, { label: string; color: string; bac
 export const displayName = (person: { name: string | null; email: string | null }): string =>
   person.name?.trim() || person.email || "Không rõ tên";
 
-export const initial = (person: { name: string | null; email: string | null }): string =>
-  (displayName(person).trim().charAt(0) || "?").toUpperCase();
 
 export const formatDate = (iso: string): string => {
   const date = new Date(iso);

@@ -21,8 +21,8 @@ import { PromotionsService } from "./promotions.service";
  * Transitions are enforced with conditional updates (status in the WHERE), so races cannot skip a state, and every
  * call is idempotent: repeating the same transition answers the order and re-runs its Kho step.
  */
-const INVENTORY_API_URL = process.env.INVENTORY_API_URL || (process.env.NODE_ENV === "production" ? "http://inventory-service:4003" : "http://localhost:4003");
-const PURCHASE_SYNC_API_KEY = process.env.PURCHASE_SYNC_API_KEY || (process.env.NODE_ENV === "production" ? "" : "dev-only-purchase-sync-key-change-me");
+export const INVENTORY_API_URL = process.env.INVENTORY_API_URL || (process.env.NODE_ENV === "production" ? "http://inventory-service:4003" : "http://localhost:4003");
+export const PURCHASE_SYNC_API_KEY = process.env.PURCHASE_SYNC_API_KEY || (process.env.NODE_ENV === "production" ? "" : "dev-only-purchase-sync-key-change-me");
 const VN_OFFSET_MS = 7 * 3_600_000;
 
 export type OrderStatus = "PENDING" | "SHIPPING" | "DELIVERED" | "CANCELLED" | "FAILED";
@@ -110,6 +110,7 @@ type ShipperOrderRow = {
   id: string; status: string; purchasedAt: Date; shippingAt: Date | null; deliveredAt: Date | null; failedAt: Date | null; failReason: string | null; shipperId: string | null;
   deliveryAddress: string | null; latitude: number | null; longitude: number | null; receiverName: string | null; receiverPhone: string | null; note: string | null;
   paymentMethod: string; codAmount: number; itemCount: number; items: ShipperLine[];
+  deliveryPhotoAt?: Date | null;
 };
 /**
  * What a shipper sees: delivery data and a receipt (unit price after discount, original price when discounted, line
@@ -125,6 +126,8 @@ export const shipperOrderView = (order: ShipperOrderRow, origin?: { latitude: nu
   paymentMethod: order.paymentMethod, codAmount: order.codAmount, itemCount: order.itemCount,
   // Receipt: "Khuyến mãi" row before "Tổng tiền cần thu" when the order had a promotion.
   subtotal: order.subtotal ?? order.codAmount, promotionName: order.promotionName ?? null, discountAmount: order.discountAmount ?? 0,
+  // Whether the shipper already took the proof-of-delivery photo ("Chụp lại"); the photo itself is for admins only.
+  hasDeliveryPhoto: Boolean(order.deliveryPhotoAt),
   items: order.items.map((line) => ({
     name: line.name, quantity: line.quantity, unit: line.unit, unitLabel: line.unitLabel,
     unitPrice: line.paidUnitPrice,
@@ -147,6 +150,11 @@ const LINE_SELECT = { id: true, name: true, quantity: true, unit: true, productI
 
 /** Order as the family sees it (lines included). */
 export const ORDER_INCLUDE = { items: { orderBy: { createdAt: "asc" as const }, select: LINE_SELECT } };
+/** What a customer endpoint returns: never the proof-of-delivery photo (admins only). */
+export const customerOrderView = <T extends { deliveryPhotoFile?: unknown; deliveryPhotoAt?: unknown }>(order: T): Omit<T, "deliveryPhotoFile" | "deliveryPhotoAt"> => {
+  const { deliveryPhotoFile: _file, deliveryPhotoAt: _at, ...rest } = order;
+  return rest;
+};
 
 /** What the checkout sheet and Giỏ hàng show (and what "Đặt hàng" re-checks). */
 export const previewView = (result: PromotionResult) => ({
@@ -156,6 +164,29 @@ export const previewView = (result: PromotionResult) => ({
   total: result.total,
   hint: result.hint ? { name: result.hint.name, missing: result.hint.missing, text: result.hint.text } : null,
 });
+
+/** Nearby waiting orders on "Bản đồ": within this distance when the shipper's position is known. */
+export const MAP_NEARBY_KM = 15;
+const MAP_MAX_PENDING = 50;
+type MapRow = { id: string; status: string; shipperId: string | null; deliveryAddress: string | null; latitude: number | null; longitude: number | null; codAmount: number; purchasedAt: Date };
+export type MapPin = { id: string; kind: "mine" | "pending"; deliveryAddress: string | null; latitude: number; longitude: number; codAmount: number; distanceKm: number | null };
+/**
+ * Pins for "Bản đồ" (pure): the caller's SHIPPING orders ("mine", orange) and waiting PENDING orders ("pending", grey;
+ * nearest first within MAP_NEARBY_KM when the position is known, else the oldest; at most MAP_MAX_PENDING). Nothing
+ * else: no other shipper's orders, no finished orders, nothing without a position. Address, COD amount and distance
+ * only (no receiver data).
+ */
+export function mapPins(rows: MapRow[], shipperId: string, origin?: { latitude: number; longitude: number } | null): MapPin[] {
+  const pin = (row: MapRow, kind: MapPin["kind"]): MapPin => ({
+    id: row.id, kind, deliveryAddress: row.deliveryAddress, latitude: row.latitude as number, longitude: row.longitude as number, codAmount: row.codAmount,
+    distanceKm: origin ? Math.round(distanceKm(origin, { latitude: row.latitude as number, longitude: row.longitude as number }) * 10) / 10 : null,
+  });
+  const located = rows.filter((row) => row.latitude !== null && row.longitude !== null);
+  const mine = located.filter((row) => row.status === "SHIPPING" && row.shipperId === shipperId).map((row) => pin(row, "mine"));
+  let pending = located.filter((row) => row.status === "PENDING").map((row) => pin(row, "pending"));
+  if (origin) pending = pending.filter((row) => (row.distanceKm ?? 0) <= MAP_NEARBY_KM).sort((left, right) => (left.distanceKm ?? 0) - (right.distanceKm ?? 0));
+  return [...mine, ...pending.slice(0, MAP_MAX_PENDING)];
+}
 
 export class OrdersService {
   /** The cart priced like an order (lines + the automatic promotion for this buyer). */
@@ -237,7 +268,7 @@ export class OrdersService {
         if (remaining === 0) await transaction.shoppingList.update({ where: { id: list.id }, data: { status: LIST_STATUS.COMPLETED, activeFamilyId: null } });
         return transaction.purchase.findUniqueOrThrow({ where: { id: orderId }, include: ORDER_INCLUDE });
       });
-      return order;
+      return customerOrderView(order);
     } catch (error) {
       // The order was not saved: take the "Đang giao" rows back out of Kho.
       await inventory(`/deliveries/${orderId}/cancel`, { familyId }).catch(() => undefined);
@@ -259,7 +290,7 @@ export class OrdersService {
     const profiles = await shipperProfiles(withShipper.map((order) => order.shipperId as string));
     const items = rows.map(({ shipperId, ...order }) => {
       const profile = shipperId && withShipper.some((entry) => entry.id === order.id) ? profiles.get(shipperId) : undefined;
-      return { ...order, shipper: profile ? { name: profile.name, phone: profile.phone } : null };
+      return { ...customerOrderView(order), shipper: profile ? { name: profile.name, phone: profile.phone } : null };
     });
     return { items, page, limit, total };
   }
@@ -291,7 +322,7 @@ export class OrdersService {
     const cancelled = await this.orderOf(id, familyId);
     // Only on the change itself (a repeated cancel only re-runs the Kho cleanup).
     if (order.status !== "CANCELLED") await notifyBuyer(cancelled);
-    return cancelled;
+    return customerOrderView(cancelled);
   }
 
   /**
@@ -316,6 +347,28 @@ export class OrdersService {
     const order = await prisma.purchase.findFirst({ where: { id, buyerUserId: { not: null }, OR: [{ status: "PENDING" }, { shipperId }] }, include: SHIPPER_ITEMS });
     if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
     return shipperOrderView(order, origin);
+  }
+
+  /**
+   * "Bản đồ": pins for the caller's SHIPPING orders and nearby waiting (PENDING) orders, with a position only. The
+   * shipper's position (when sent) is used for the distance and the nearby filter only; it is never stored.
+   */
+  static async shipperMap(shipperId: string, origin?: { latitude: number; longitude: number } | null) {
+    const rows = await prisma.purchase.findMany({
+      where: { buyerUserId: { not: null }, latitude: { not: null }, longitude: { not: null }, OR: [{ status: "SHIPPING", shipperId }, { status: "PENDING" }] },
+      orderBy: { purchasedAt: "asc" }, take: 300,
+      select: { id: true, status: true, shipperId: true, deliveryAddress: true, latitude: true, longitude: true, codAmount: true, purchasedAt: true },
+    });
+    return { pins: mapPins(rows, shipperId, origin) };
+  }
+
+  /** Hồ sơ for a shipper: their own phone (auth-service) and how many orders they delivered. */
+  static async shipperProfile(shipperId: string) {
+    const [delivered, profiles] = await Promise.all([
+      prisma.purchase.count({ where: { shipperId, status: "DELIVERED" } }),
+      shipperProfiles([shipperId]),
+    ]);
+    return { delivered, phone: profiles.get(shipperId)?.phone ?? null };
   }
 
   /** A disabled shipper's orders being delivered go back to waiting (no shipper), for another shipper to take. */

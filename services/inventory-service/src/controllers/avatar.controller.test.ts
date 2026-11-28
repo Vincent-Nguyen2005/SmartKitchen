@@ -56,6 +56,19 @@ describe("Hồ sơ avatars (same storage and rules as Kho photos)", () => {
     expect((await fetch(`${baseUrl}${firstUrl.replace("/api/inventory", "")}`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(404);
   });
 
+  it("works for accounts without a family (shipper accounts): only the signed-in user matters, no family lookup", async () => {
+    // A SHIPPER token, no family anywhere: Prisma is an empty mock and no family-service is running in this test.
+    const shipperId = "77777777-7777-4777-8777-777777777777";
+    const head = `${base64url({ alg: "HS256", typ: "JWT" })}.${base64url({ sub: shipperId, role: "SHIPPER", exp: Math.floor(Date.now() / 1000) + 600 })}`;
+    const shipperToken = `${head}.${createHmac("sha256", "avatar-test-secret").update(head).digest("base64url")}`;
+    const response = await fetch(`${baseUrl}/avatars`, { method: "POST", body: form(JPEG), headers: { Authorization: `Bearer ${shipperToken}` } });
+    expect(response.status).toBe(201);
+    const { data } = await response.json() as { data: { avatarUrl: string } };
+    expect(data.avatarUrl).toMatch(new RegExp(`^/api/inventory/avatars/${shipperId}/[a-f0-9]{32}\.jpg$`));
+    const served = await fetch(`${baseUrl}${data.avatarUrl.replace("/api/inventory", "")}`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(served.status).toBe(200);
+  });
+
   it("validates the upload: sign-in, image type from magic bytes, size", async () => {
     expect((await upload(form(JPEG), false)).status).toBe(401);
     const fake = await upload(form(Buffer.from("not an image"), "image/jpeg"));

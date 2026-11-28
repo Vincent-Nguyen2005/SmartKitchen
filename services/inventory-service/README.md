@@ -54,6 +54,12 @@ Rows without an expiry (every "Đang giao" row, bought products without shelf-li
 
 While a row has `deliveryOrderId` it is listed (the app shows it dimmed with "Đang giao") but it can't be edited, used, merged into ("Cộng thêm") or deleted (409 `DELIVERY_PENDING`), has no photo, and is left out of cooking, the duplicate prompt, purchase merges and expiry alerts. menu-service leaves it out of cooking suggestions but counts it as covered in "Cần mua tuần này".
 
+## Proof-of-delivery photos (internal, for shopping-list-service)
+
+`PUT /api/inventory/internal/delivery-photos/:orderId` (multipart, one image) and `GET /api/inventory/internal/delivery-photos/:orderId/:file`, both with `x-internal-api-key: PURCHASE_SYNC_API_KEY`. The gateway never exposes `/internal` paths.
+- **Storage:** same pipeline as Kho photos (real type from magic bytes, max 5 MB, re-encoded JPEG ≤ 1024 px, EXIF / GPS dropped). One folder per order next to the item photos and avatars on the existing uploads volume (`<uploads>/delivery-photos/<orderId>/<random>.jpg`); a new photo deletes the old file.
+- **Rules:** shopping-list-service decides who may upload (the order's shipper while SHIPPING) and who may see the photo (admins only). This service only stores and serves the bytes.
+
 ## Expired items leave Kho (`KHO_EXPIRED_GRACE_DAYS`)
 
 One rule for bought (PURCHASE) and manual (MANUAL) rows, in Asia/Ho_Chi_Minh calendar days (`src/lib/kho-expiry.ts`):

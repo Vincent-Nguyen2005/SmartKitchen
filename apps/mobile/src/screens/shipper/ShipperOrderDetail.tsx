@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Banknote, MapPin, Maximize2, Phone, StickyNote, User, X } from "lucide-react-native";
+import { Banknote, Camera, CheckCircle2, MapPin, Maximize2, MessageSquareText, Phone, StickyNote, User, X } from "lucide-react-native";
 import MapFrame from "../../components/MapFrame";
 import ShipperRouteMap from "./ShipperRouteMap";
+import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, placedText, telUrl,
+  deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoButtonText, placedText, smsUrl, telUrl,
   type FailReason, type ShipperOrder, type ShipperScope,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -37,6 +38,8 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
   const [reason, setReason] = useState<FailReason | null>(null);
   const [otherReason, setOtherReason] = useState("");
   const [routeOpen, setRouteOpen] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async (id: string) => {
@@ -48,7 +51,7 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
     }
   }, [api, origin]);
   useEffect(() => {
-    setOrder(null); setFailOpen(false); setReason(null); setOtherReason("");
+    setOrder(null); setFailOpen(false); setReason(null); setOtherReason(""); setPhotoOpen(false); setPhotoNotice(null);
     if (orderId) void load(orderId);
   }, [orderId, load]);
 
@@ -82,6 +85,10 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
     if (!order || !text) return;
     setFailOpen(false);
     await run(() => api.fail(order.id, text), "fail", "history");
+  };
+  /** Calls and SMS open the phone's own apps (one tap; no in-app calling). */
+  const contact = async (url: string, failure: string) => {
+    try { await Linking.openURL(url); } catch { setError(failure); }
   };
   const directions = async () => {
     if (!order) return;
@@ -134,13 +141,19 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
                     <Text style={local.label}>{order.receiverName ?? "Người nhận"}</Text>
                     {order.receiverPhone ? <Text style={local.meta}>{order.receiverPhone}</Text> : null}
                   </View>
-                  {order.receiverPhone ? (
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void Linking.openURL(telUrl(order.receiverPhone as string))} style={local.call}>
-                      <AppIcon icon={Phone} size="sm" color={colors.primaryText} />
+                </View>
+                {order.receiverPhone ? (
+                  <View style={local.contactRow}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void contact(telUrl(order.receiverPhone as string), "Không mở được ứng dụng gọi điện.")} style={({ pressed }) => [local.call, pressed && local.pressed]}>
+                      <AppIcon icon={Phone} size="md" color={colors.primaryText} />
                       <Text style={local.callText}>Gọi</Text>
                     </Pressable>
-                  ) : null}
-                </View>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Nhắn tin cho ${order.receiverName ?? "người nhận"}`} onPress={() => void contact(smsUrl(order.receiverPhone as string, Platform.OS), "Không mở được ứng dụng tin nhắn.")} style={({ pressed }) => [local.sms, pressed && local.pressed]}>
+                      <AppIcon icon={MessageSquareText} size="md" color={colors.primary} />
+                      <Text style={local.smsText}>Nhắn tin</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
                 {order.note ? (
                   <View style={[local.row, local.noteRow]}>
                     <AppIcon icon={StickyNote} size="sm" color={colors.warning} />
@@ -181,6 +194,20 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
                   <Text style={local.totalValue}>{formatVnd(order.codAmount)}</Text>
                 </View>
               </View>
+              {order.status === "SHIPPING" ? (
+                // Optional proof of delivery (admins only see it); "Đã giao" works without it.
+                <View style={local.card}>
+                  <View style={local.row}>
+                    <AppIcon icon={order.hasDeliveryPhoto ? CheckCircle2 : Camera} size="sm" color={order.hasDeliveryPhoto ? colors.success : colors.primary} />
+                    <Text style={[local.label, local.flex]}>{order.hasDeliveryPhoto ? "Đã có ảnh giao hàng" : "Ảnh giao hàng (không bắt buộc)"}</Text>
+                  </View>
+                  <Pressable accessibilityRole="button" onPress={() => { setPhotoNotice(null); setPhotoOpen(true); }} style={local.secondary}>
+                    <AppIcon icon={Camera} size="sm" color={colors.primary} />
+                    <Text style={local.secondaryText}>{photoButtonText(order)}</Text>
+                  </Pressable>
+                  {photoNotice ? <Text style={local.meta} accessibilityLiveRegion="polite">{photoNotice}</Text> : null}
+                </View>
+              ) : null}
               {order.status === "FAILED" && order.failReason ? <Text style={local.errorText}>Không giao được: {order.failReason}</Text> : null}
               {error ? <Text style={local.errorBox} accessibilityRole="alert">{error}</Text> : null}
             </ScrollView>
@@ -229,6 +256,12 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
             </View>
           </View>
         ) : null}
+        <DeliveryPhotoSheet
+          order={photoOpen ? order : null}
+          accessToken={accessToken}
+          onClose={() => setPhotoOpen(false)}
+          onSaved={() => { setPhotoOpen(false); setPhotoNotice(PHOTO_SAVED_TEXT); setOrder((current) => (current ? { ...current, hasDeliveryPhoto: true } : current)); onChanged(); }}
+        />
         <ShipperRouteMap
           customer={routeOpen && order && hasPoint ? { latitude: order.latitude as number, longitude: order.longitude as number } : null}
           address={order?.deliveryAddress ?? null}
@@ -262,8 +295,12 @@ const local = StyleSheet.create({
   secondary: { alignItems: "center", alignSelf: "flex-start", borderColor: colors.primary, borderRadius: radius.sm, borderWidth: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: touchTarget, paddingHorizontal: spacing.lg },
   secondaryWide: { alignItems: "center", borderColor: colors.border, borderRadius: radius.sm, borderWidth: 1, flex: 1, justifyContent: "center", minHeight: touchTarget },
   secondaryText: { ...textStyles.labelSmall, color: colors.primary },
-  call: { alignItems: "center", backgroundColor: colors.success, borderRadius: radius.pill, flexDirection: "row", gap: spacing.xs, minHeight: touchTarget, paddingHorizontal: spacing.lg },
-  callText: { ...textStyles.labelSmall, color: colors.primaryText },
+  contactRow: { flexDirection: "row", gap: spacing.sm },
+  call: { alignItems: "center", backgroundColor: colors.success, borderRadius: radius.sm, flex: 2, flexDirection: "row", gap: spacing.sm, justifyContent: "center", minHeight: 52 },
+  callText: { ...textStyles.label, color: colors.primaryText },
+  sms: { alignItems: "center", borderColor: colors.primary, borderRadius: radius.sm, borderWidth: 1, flex: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: 52 },
+  smsText: { ...textStyles.labelSmall, color: colors.primary },
+  pressed: { opacity: 0.75 },
   noteRow: { alignItems: "flex-start", backgroundColor: colors.warningSoft, borderRadius: radius.sm, padding: spacing.sm },
   note: { ...textStyles.bodySmall, flex: 1 },
   line: { alignItems: "flex-start", flexDirection: "row", gap: spacing.md, paddingVertical: spacing.sm },

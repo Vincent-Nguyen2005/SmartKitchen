@@ -60,16 +60,44 @@ export function reconcile(orders: DeliveredOrder[]): { total: number; orders: nu
   return { total: orders.reduce((sum, order) => sum + order.codAmount, 0), orders: orders.length, shippers };
 }
 
+/**
+ * The period's delivered orders (one query for both views, so "Tiền thu" equals that shipper's row in Doanh thu):
+ * every shipper for the admin, or only `shipperId`'s.
+ */
+async function deliveredOrders(range: PeriodRange, shipperId?: string): Promise<DeliveredOrder[]> {
+  const rows = await prisma.purchase.findMany({
+    where: { status: "DELIVERED", deliveredAt: { gte: range.from, lt: range.to }, ...(shipperId ? { shipperId } : {}) },
+    select: { id: true, codAmount: true, total: true, deliveredAt: true, shipperId: true, receiverName: true },
+  });
+  // COD amount (= order total for delivery orders; older direct purchases store the total).
+  return rows.flatMap((row) => (row.deliveredAt ? [{ id: row.id, codAmount: row.codAmount || row.total, deliveredAt: row.deliveredAt, shipperId: row.shipperId, receiverName: row.receiverName }] : []));
+}
+
+/**
+ * Shipper "Tiền thu" (cash collected on delivery, handed over to the company; not income): the caller's own delivered
+ * orders in the period, by delivery day (Asia/Ho_Chi_Minh), with the same period rules and the same reconcile() as
+ * Doanh thu, so the amount equals that shipper's row there.
+ */
+export function shipperCashOf(orders: DeliveredOrder[], shipperId: string) {
+  const row = reconcile(orders.filter((order) => order.shipperId === shipperId)).shippers.find((entry) => entry.shipperId === shipperId);
+  return {
+    total: row?.amount ?? 0,
+    orders: row?.orders ?? 0,
+    deliveries: (row?.deliveries ?? []).map((delivery) => ({ id: delivery.id, deliveredAt: delivery.deliveredAt, receiverName: delivery.receiverName, amount: delivery.total })),
+  };
+}
+
 export class RevenueService {
+  static async shipperCash(shipperId: string, kind: PeriodKind, offset: number, now: Date = new Date()) {
+    if (offset > 0) throw new AppError(400, "INVALID_PERIOD", "Only past or current periods.");
+    const range = periodRange(kind, offset, now);
+    return { period: { kind, offset, firstDay: range.firstDay, lastDay: range.lastDay }, ...shipperCashOf(await deliveredOrders(range, shipperId), shipperId) };
+  }
+
   static async report(kind: PeriodKind, offset: number, now: Date = new Date()) {
     if (offset > 0) throw new AppError(400, "INVALID_PERIOD", "Only past or current periods.");
     const range = periodRange(kind, offset, now);
-    const rows = await prisma.purchase.findMany({
-      where: { status: "DELIVERED", deliveredAt: { gte: range.from, lt: range.to } },
-      select: { id: true, codAmount: true, total: true, deliveredAt: true, shipperId: true, receiverName: true },
-    });
-    // COD amount (= order total for delivery orders; older direct purchases store the total).
-    const orders = rows.flatMap((row) => (row.deliveredAt ? [{ id: row.id, codAmount: row.codAmount || row.total, deliveredAt: row.deliveredAt, shipperId: row.shipperId, receiverName: row.receiverName }] : []));
+    const orders = await deliveredOrders(range);
     const summary = reconcile(orders);
     const profiles = await shipperProfiles(summary.shippers.flatMap((row) => (row.shipperId ? [row.shipperId] : [])));
     return {
