@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import axios from "axios";
+import { geocodeAddress, type GeoPoint } from "./geocode.service";
 import { photoTakers, shipperDeliveryPhotoView, shipperMaySeePhoto } from "./delivery-photo-view";
 import { prisma } from "../lib/prisma";
 import { AppError } from "../lib/app-error";
@@ -31,6 +32,10 @@ export type DeliveryInput = { address: string; latitude?: number | null; longitu
 export type OrderLineExtras = { id: string; categoryName?: string; shelfLifeDays?: number };
 
 /** Vietnamese mobile / landline numbers: 0xxxxxxxxx or +84xxxxxxxxx (10 digits after the leading 0). */
+/** Checkout geocoding (replaceable in tests). */
+let geocode: (address: string) => Promise<GeoPoint | null> = (address) => geocodeAddress(address);
+export const setGeocoder = (next: ((address: string) => Promise<GeoPoint | null>) | null): void => { geocode = next ?? ((address) => geocodeAddress(address)); };
+
 export const VN_PHONE = /^(?:\+84|84|0)(?:3|5|7|8|9|2\d)\d{8}$/;
 export const normalizePhone = (value: string): string => value.replace(/[\s.-]/g, "");
 
@@ -209,6 +214,14 @@ export function mapPins(rows: MapRow[], shipperId: string, origin?: { latitude: 
   return [...mine, ...pending.slice(0, MAP_MAX_PENDING)];
 }
 
+/**
+ * My SHIPPING orders that have no position (address typed without a pin and geocoding failed): the map shows them as
+ * a notice ("Đơn đang giao chưa có vị trí trên bản đồ") with the address and "Gọi", never silently missing (pure).
+ */
+export const unlocatedActive = (rows: Array<MapRow & { receiverName?: string | null; receiverPhone?: string | null }>, shipperId: string) =>
+  rows.filter((row) => row.status === "SHIPPING" && row.shipperId === shipperId && (row.latitude === null || row.longitude === null))
+    .map((row) => ({ id: row.id, deliveryAddress: row.deliveryAddress, receiverName: row.receiverName ?? null, receiverPhone: row.receiverPhone ?? null, codAmount: row.codAmount }));
+
 export class OrdersService {
   /** The cart priced like an order (lines + the automatic promotion for this buyer). */
   private static async priceCart(familyId: string, buyerUserId: string, extras: OrderLineExtras[], catalog: Map<string, CatalogInfo & { shelfLifeDays?: number }>) {
@@ -257,6 +270,11 @@ export class OrdersService {
       throw new AppError(409, "TOTAL_CHANGED", "Tổng tiền đã thay đổi. Kiểm tra lại rồi bấm Đặt hàng.", previewView(result));
     }
     const { subtotal, total } = result;
+    // Typed address without a map pin: look it up (Nominatim, Vietnam); no result → no position, the order still goes.
+    if (delivery.latitude == null || delivery.longitude == null) {
+      const found = await geocode(delivery.address);
+      if (found) delivery = { ...delivery, latitude: found.latitude, longitude: found.longitude };
+    }
     const orderId = randomUUID();
     // Kho first ("Đang giao" rows, idempotent): if it fails nothing else was written and the cart stays.
     await inventory("/deliveries/pending", {
@@ -375,12 +393,14 @@ export class OrdersService {
    * shipper's position (when sent) is used for the distance and the nearby filter only; it is never stored.
    */
   static async shipperMap(shipperId: string, origin?: { latitude: number; longitude: number } | null) {
-    const rows = await prisma.purchase.findMany({
-      where: { buyerUserId: { not: null }, latitude: { not: null }, longitude: { not: null }, OR: [{ status: "SHIPPING", shipperId }, { status: "PENDING" }] },
-      orderBy: { purchasedAt: "asc" }, take: 300,
-      select: { id: true, status: true, shipperId: true, deliveryAddress: true, latitude: true, longitude: true, codAmount: true, purchasedAt: true },
-    });
-    return { pins: mapPins(rows, shipperId, origin) };
+    const select = { id: true, status: true, shipperId: true, deliveryAddress: true, latitude: true, longitude: true, codAmount: true, purchasedAt: true } as const;
+    // My active delivery is read on its own (with or without a position), so a long list of waiting orders can never
+    // push it out of the result; waiting orders need a position to be pinned.
+    const [mine, pending] = await Promise.all([
+      prisma.purchase.findMany({ where: { buyerUserId: { not: null }, status: "SHIPPING", shipperId }, orderBy: { purchasedAt: "asc" }, select: { ...select, receiverName: true, receiverPhone: true } }),
+      prisma.purchase.findMany({ where: { buyerUserId: { not: null }, status: "PENDING", latitude: { not: null }, longitude: { not: null } }, orderBy: { purchasedAt: "asc" }, take: 300, select }),
+    ]);
+    return { pins: mapPins([...mine, ...pending], shipperId, origin), unlocatedActive: unlocatedActive(mine, shipperId) };
   }
 
   /** Hồ sơ for a shipper: their own phone (auth-service) and how many orders they delivered. */

@@ -6,7 +6,7 @@ import {
   photoTarget, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, SHIPPER_BAR, SMS_MESSAGE, smsUrl, telUrl, type MapPin, type ShipperOrder,
   SHIPPER_TOP_TABS, topTabPress, normalizeVnPhone, phoneProblem, phoneSaveErrorText, acceptBlocked, activeOrder, ACCEPT_BLOCKED_TEXT,
 } from "./shipper";
-import { acceptConflictText, canChangePhoto, photoActionLabels } from "./shipper";
+import { acceptConflictText, canChangePhoto, photoActionLabels, activePin, activeRouteText, mapFitPoints, straightRoute, routeSummary, UNLOCATED_ACTIVE_TEXT } from "./shipper";
 import { PHOTO_TOO_LARGE_MESSAGE } from "../inventory/photoUpload";
 
 const order = (id: string, status: ShipperOrder["status"], extra: Partial<ShipperOrder> = {}): ShipperOrder => ({
@@ -130,4 +130,29 @@ test("delivery photo: changeable while SHIPPING and any time after DELIVERED, ne
   assert.deepEqual(photoActionLabels(true), { camera: "Chụp lại", library: "Chọn ảnh khác" });
   // The bar's photo button still targets my active order.
   assert.deepEqual(photoTarget([order("d", "DELIVERED"), order("s", "SHIPPING")]), { kind: "one", order: order("s", "SHIPPING") });
+});
+
+test("Bản đồ: the active delivery is highlighted, fitted with my position, and routed (OSRM helper, straight-line fallback)", () => {
+  const active: MapPin = { id: "a", kind: "mine", deliveryAddress: "x", latitude: 10.78, longitude: 106.7, codAmount: 1, distanceKm: null };
+  const waiting: MapPin = { id: "w", kind: "pending", deliveryAddress: "y", latitude: 10.9, longitude: 106.9, codAmount: 1, distanceKm: null };
+  const me = { latitude: 10.77, longitude: 106.69 };
+  assert.equal(activePin([waiting, active])?.id, "a");
+  assert.equal(activePin([waiting]), null);
+  // Fit: me + the active delivery (waiting pins do not widen the view); without an active one, every pin + me.
+  assert.deepEqual(mapFitPoints([waiting, active], me), [{ latitude: 10.78, longitude: 106.7 }, me]);
+  assert.deepEqual(mapFitPoints([waiting, active], null), [{ latitude: 10.78, longitude: 106.7 }]);
+  assert.deepEqual(mapFitPoints([waiting], me), [{ latitude: 10.9, longitude: 106.9 }, me]);
+  assert.deepEqual(mapFitPoints([], null), []);
+  // The page: the active pin is the large theme-coloured one, drawn last (on top); the route line is dashed for the fallback.
+  const fallback = straightRoute(me, { latitude: 10.78, longitude: 106.7 });
+  const html = pinsMapHtml([active, waiting], me, fallback);
+  assert.match(html, /radius: 15/);
+  assert.ok(html.includes("L.polyline([[10.770000,106.690000],[10.780000,106.700000]]"));
+  assert.match(html, /dashArray/);
+  assert.ok(html.indexOf("[10.900000,106.900000,1,0]") < html.indexOf("[10.780000,106.700000,0,1]"));
+  assert.match(html, /var fit = \[\[10\.780000,106\.700000\],\[10\.770000,106\.690000\]\]/);
+  assert.equal(pinsMapHtml([waiting], null).includes("L.polyline"), false);
+  assert.equal(activeRouteText(fallback), `Đến đơn đang giao: ${routeSummary(fallback)}`);
+  assert.match(activeRouteText({ coordinates: [[0, 0], [0, 1]], distanceM: 3200, durationS: 720, straight: false }), /3,2 km · 12 phút$/);
+  assert.equal(UNLOCATED_ACTIVE_TEXT, "Đơn đang giao chưa có vị trí trên bản đồ");
 });

@@ -270,8 +270,24 @@ export const deliveredCountText = (count: number | null): string => (count === n
 
 // Bản đồ ---------------------------------------------------------------------------------------------------------
 export type MapPin = { id: string; kind: "mine" | "pending"; deliveryAddress: string | null; latitude: number; longitude: number; codAmount: number; distanceKm: number | null };
-/** Pin colours: my SHIPPING orders orange, waiting orders grey; my position blue. */
-export const PIN_COLORS = { mine: "#E8772E", pending: "#8A8F98", me: "#2F80ED" } as const;
+/** Pin colours: my active delivery in the theme colour (larger, highlighted), waiting orders grey; my position blue. */
+export const PIN_COLORS = { mine: "#2F6B5F", pending: "#8A8F98", me: "#2F80ED" } as const;
+/** My SHIPPING order that has no position: shown as a notice with the address and "Gọi" (never silently missing). */
+export type UnlocatedOrder = { id: string; deliveryAddress: string | null; receiverName: string | null; receiverPhone: string | null; codAmount: number };
+export const UNLOCATED_ACTIVE_TEXT = "Đơn đang giao chưa có vị trí trên bản đồ";
+/** My active delivery's pin (one at a time; the oldest when older data has several). */
+export const activePin = (pins: readonly MapPin[]): MapPin | null => pins.find((pin) => pin.kind === "mine") ?? null;
+/**
+ * What the map fits on open: my position (when known) and my active delivery; without an active delivery, every pin
+ * and my position. One point: centred on it; none: the default city view.
+ */
+export const mapFitPoints = (pins: readonly MapPin[], me: Point | null): Point[] => {
+  const active = activePin(pins);
+  const points: Point[] = active ? [{ latitude: active.latitude, longitude: active.longitude }] : pins.map((pin) => ({ latitude: pin.latitude, longitude: pin.longitude }));
+  return me ? [...points, me] : points;
+};
+/** "Đến đơn đang giao: 3,2 km · 12 phút" (road route) or the straight-line fallback. */
+export const activeRouteText = (route: Route): string => `Đến đơn đang giao: ${routeSummary(route)}`;
 /** The small card for a tapped pin: address, COD amount, distance; "Nhận đơn" only for waiting orders. */
 export const pinCard = (pin: MapPin): { title: string; cod: string; distance: string | null; canAccept: boolean; badge: string } => ({
   title: pin.deliveryAddress?.trim() || "Chưa có địa chỉ",
@@ -289,12 +305,17 @@ export const pinIndexFrom = (data: string, count: number): number | null => {
 };
 
 /**
- * Leaflet page with every pin (orange: mine, grey: waiting) and the shipper's blue dot (only with a position). A tap
- * posts "pin:<index>". Only numbers and fixed colours go into the page (no addresses).
+ * Leaflet page: waiting orders (grey), my active delivery (larger, theme colour, with a halo, drawn on top), my blue
+ * dot (only with a position) and the route from me to the active delivery (dashed for the straight-line fallback).
+ * Fitted to mapFitPoints. A tap posts "pin:<index>". Only numbers and fixed colours go into the page (no addresses).
  */
-export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null): string => {
+export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null, route: Route | null = null): string => {
   const num = (value: number) => Number(value).toFixed(6);
-  const markers = pins.map((pin, index) => `[${num(pin.latitude)},${num(pin.longitude)},${index},'${pin.kind === "mine" ? PIN_COLORS.mine : PIN_COLORS.pending}']`).join(",");
+  // Waiting pins first, the active one last so it is drawn on top.
+  const order = pins.map((pin, index) => ({ pin, index })).sort((left, right) => Number(left.pin.kind === "mine") - Number(right.pin.kind === "mine"));
+  const markers = order.map(({ pin, index }) => `[${num(pin.latitude)},${num(pin.longitude)},${index},${pin.kind === "mine" ? 1 : 0}]`).join(",");
+  const fit = mapFitPoints(pins, me).map((point) => `[${num(point.latitude)},${num(point.longitude)}]`).join(",");
+  const line = (route?.coordinates ?? []).map(([lat, lng]) => `[${num(lat)},${num(lng)}]`).join(",");
   const center = me ?? pins[0] ?? { latitude: 10.7769, longitude: 106.7009 };
   return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -303,15 +324,17 @@ export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null): string =
 var map = L.map('map', { zoomControl: true }).setView([${num(center.latitude)}, ${num(center.longitude)}], 14);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
 function send(text) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text); else if (window.parent) window.parent.postMessage(text, '*'); }
-var bounds = [];
+${line ? `L.polyline([${line}], { color: '${PIN_COLORS.mine}', weight: 5, opacity: 0.85${route?.straight ? ", dashArray: '8 8'" : ""} }).addTo(map);` : ""}
 [${markers}].forEach(function (m) {
-  var marker = L.circleMarker([m[0], m[1]], { radius: 11, color: '#ffffff', weight: 3, fillColor: m[3], fillOpacity: 1 }).addTo(map);
+  if (m[3]) L.circleMarker([m[0], m[1]], { radius: 24, stroke: false, fillColor: '${PIN_COLORS.mine}', fillOpacity: 0.18, interactive: false }).addTo(map);
+  var marker = L.circleMarker([m[0], m[1]], m[3]
+    ? { radius: 15, color: '#ffffff', weight: 4, fillColor: '${PIN_COLORS.mine}', fillOpacity: 1 }
+    : { radius: 10, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.pending}', fillOpacity: 1 }).addTo(map);
   marker.on('click', function () { send('pin:' + m[2]); });
-  bounds.push([m[0], m[1]]);
 });
-${me ? `L.circleMarker([${num(me.latitude)}, ${num(me.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.me}', fillOpacity: 1 }).addTo(map);
-bounds.push([${num(me.latitude)}, ${num(me.longitude)}]);` : ""}
-if (bounds.length > 1) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+${me ? `L.circleMarker([${num(me.latitude)}, ${num(me.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.me}', fillOpacity: 1 }).addTo(map);` : ""}
+var fit = [${fit}];
+if (fit.length > 1) map.fitBounds(fit, { padding: [48, 48], maxZoom: 16 }); else if (fit.length === 1) map.setView(fit[0], 16);
 </script></body></html>`;
 };
 

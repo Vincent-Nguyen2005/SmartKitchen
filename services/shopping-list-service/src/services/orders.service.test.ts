@@ -50,7 +50,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("../lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("axios", () => ({ default: mocks.axios }));
 
-import { OrdersService, vnDayPlus } from "./orders.service";
+import { OrdersService, setGeocoder, vnDayPlus } from "./orders.service";
 import { checkoutBodySchema } from "../validators/shopping-list.validator";
 import { requireShipper } from "../middleware/auth.middleware";
 import { ShoppingListController } from "../controllers/shopping-list.controller";
@@ -93,6 +93,27 @@ describe("placing an order (Đặt hàng, COD)", () => {
     expect(db.lines[0]).toMatchObject({ paidUnitPrice: 108000, lineTotal: 162000, shelfLifeDays: 3, groupName: "Thịt" });
     // Everything ordered: the cart (list) is completed.
     expect(mocks.prisma.shoppingList.update).toHaveBeenCalledWith({ where: { id: listId }, data: { status: "COMPLETED", activeFamilyId: null } });
+  });
+
+  it("typed address without a map pin: geocoded at checkout; no result → the order is placed without a position", async () => {
+    const lookups: string[] = [];
+    setGeocoder(async (address) => { lookups.push(address); return { latitude: 10.7769, longitude: 106.7009 }; });
+    try {
+      db.lines.push(cartLine("55555555-5555-4555-8555-555555555551"));
+      const located = await OrdersService.place(familyId, buyer, { ...delivery, latitude: null, longitude: null }, [], new Map());
+      expect(located).toMatchObject({ latitude: 10.7769, longitude: 106.7009 });
+      expect(lookups).toEqual([delivery.address]);
+      setGeocoder(async () => null);
+      db.lines.push(cartLine("55555555-5555-4555-8555-555555555553"));
+      const unlocated = await OrdersService.place(familyId, buyer, { ...delivery, latitude: undefined, longitude: undefined }, [], new Map());
+      expect(unlocated).toMatchObject({ status: "PENDING", latitude: null, longitude: null });
+      // A pin from the phone is never replaced by a lookup.
+      setGeocoder(async () => { throw new Error("must not be called"); });
+      db.lines.push(cartLine("55555555-5555-4555-8555-555555555554"));
+      expect(await OrdersService.place(familyId, buyer, delivery, [], new Map())).toMatchObject({ latitude: delivery.latitude, longitude: delivery.longitude });
+    } finally {
+      setGeocoder(null);
+    }
   });
 
   it("Kho unavailable: 503 and nothing is written (the cart stays)", async () => {

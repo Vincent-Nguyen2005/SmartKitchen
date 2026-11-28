@@ -1,13 +1,16 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Banknote, Crosshair, MapPin, Navigation, X } from "lucide-react-native";
+import { Banknote, Crosshair, MapPin, MapPinOff, Navigation, Phone, Route as RouteIcon, X } from "lucide-react-native";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
 import MapFrame from "../../components/MapFrame";
 import LocationOffBanner from "../../components/LocationOffBanner";
 import { askToEnableLocation, positionOnce } from "../../services/location";
 import { LOCATION_DENIED_TEXT } from "../../services/locationState";
-import { ACCEPT_BLOCKED_TEXT, isPinMessage, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, type MapPin as Pin, type Point } from "./shipper";
+import {
+  ACCEPT_BLOCKED_TEXT, activePin, activeRouteText, isPinMessage, loadRoute, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, shortAddress, telUrl, UNLOCATED_ACTIVE_TEXT,
+  type MapPin as Pin, type Point, type Route, type UnlocatedOrder,
+} from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
 
 type Props = {
@@ -23,8 +26,10 @@ type Props = {
 };
 
 /**
- * "Bản đồ" (bottom bar, centre): full-screen OpenStreetMap with my SHIPPING orders (orange), nearby waiting orders
- * (grey) and my position (blue dot, only when location is on). Location follows the calm rules (services/location.ts):
+ * "Bản đồ" (bottom bar, centre): full-screen OpenStreetMap with my active delivery (larger pin in the theme colour,
+ * tap → the order), nearby waiting orders (grey, tap → card) and my position (blue dot, only when location is on).
+ * On open it fits me and my active delivery and draws the route between us (OSRM, straight-line fallback) with
+ * distance and ETA. An active delivery without a position is a notice with the address and "Gọi". Location follows the calm rules (services/location.ts):
  * device location off → our banner, never a system dialog by itself; one position on open and on "Vị trí của tôi";
  * no tracking. The position is only sent for distances and never stored; admins never see it.
  */
@@ -32,6 +37,8 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [me, setMe] = useState<Point | null>(null);
   const [pins, setPins] = useState<Pin[] | null>(null);
+  const [unlocated, setUnlocated] = useState<UnlocatedOrder[]>([]);
+  const [route, setRoute] = useState<Route | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [accepting, setAccepting] = useState(false);
@@ -49,7 +56,12 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
     setDenied(status === "denied");
     setMe(point ?? null);
     try {
-      setPins(await api.map(point ?? null));
+      const data = await api.map(point ?? null);
+      setPins(data.pins);
+      setUnlocated(data.unlocatedActive);
+      // Route from me to my active delivery (road route, else a straight line), only when both are known.
+      const active = activePin(data.pins);
+      setRoute(point && active ? await loadRoute(point, { latitude: active.latitude, longitude: active.longitude }) : null);
     } catch (caught) {
       setError(shipperErrorText(caught, "load"));
     } finally {
@@ -80,7 +92,7 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
 
   return (
     <Modal animationType="slide" visible={visible} onRequestClose={onClose}
-      onShow={() => { setPins(null); setNotice(null); void load(); }}>
+      onShow={() => { setPins(null); setUnlocated([]); setRoute(null); setNotice(null); void load(); }}>
       <SafeAreaView style={local.screen} edges={["top", "bottom", "left", "right"]}>
         <View style={local.topBar}>
           <IconButton icon={X} accessibilityLabel="Đóng bản đồ" onPress={onClose} />
@@ -89,8 +101,13 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
         </View>
         <View style={local.mapArea}>
           {pins ? (
-            <MapFrame html={pinsMapHtml(pins, me)} style={local.map} accessibilityLabel={`Bản đồ: ${mine} đơn đang giao, ${pending} đơn chờ gần đây`}
-              acceptMessage={isPinMessage} onMessage={(data) => setSelected(pinIndexFrom(data, pins.length))} />
+            <MapFrame html={pinsMapHtml(pins, me, route)} style={local.map} accessibilityLabel={`Bản đồ: ${mine} đơn đang giao, ${pending} đơn chờ gần đây`}
+              acceptMessage={isPinMessage} onMessage={(data) => {
+                const index = pinIndexFrom(data, pins.length);
+                // My active delivery: straight to its detail; waiting orders: the small card.
+                if (index !== null && pins[index].kind === "mine") onOpenOrder(pins[index].id);
+                else setSelected(index);
+              }} />
           ) : (
             <View style={local.center}>{error ? <Text style={local.error}>{error}</Text> : <ActivityIndicator color={colors.primary} />}</View>
           )}
@@ -104,6 +121,22 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
           {locationOff ? <LocationOffBanner busy={busy} onEnable={() => void askToEnableLocation().then((on) => { if (on) void load(); })} /> : null}
           {denied ? <Text style={local.note}>{LOCATION_DENIED_TEXT}</Text> : null}
           {notice ? <Text style={local.notice} accessibilityRole="alert">{notice}</Text> : null}
+          {unlocated.map((order) => (
+            // Never silently missing: an active delivery the map cannot place.
+            <View key={order.id} style={local.unlocated} accessibilityRole="alert">
+              <View style={local.inline}><AppIcon icon={MapPinOff} size="sm" color={colors.warning} /><Text style={local.unlocatedTitle}>{UNLOCATED_ACTIVE_TEXT}</Text></View>
+              <Text style={local.address} numberOfLines={2}>{shortAddress(order.deliveryAddress)}</Text>
+              <View style={local.actions}>
+                <Pressable accessibilityRole="button" onPress={() => onOpenOrder(order.id)} style={local.secondary}><Text style={local.secondaryText}>Mở đơn</Text></Pressable>
+                {order.receiverPhone ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void Linking.openURL(telUrl(order.receiverPhone as string))} style={local.call}>
+                    <AppIcon icon={Phone} size="sm" color={colors.primaryText} /><Text style={local.primaryText}>Gọi</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ))}
+          {route ? <View style={local.inline}><AppIcon icon={RouteIcon} size="sm" color={colors.primary} /><Text style={local.route}>{activeRouteText(route)}</Text></View> : null}
           {pin && card ? (
             <View style={local.card} accessible={false}>
               <View style={local.cardTop}>
@@ -126,7 +159,7 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
             </View>
           ) : pins && pins.length === 0 ? (
             <Text style={local.note}>Không có đơn đang giao hay đơn chờ gần đây.</Text>
-          ) : pins ? <Text style={local.note}>Chạm vào một điểm trên bản đồ để xem đơn.</Text> : null}
+          ) : pins ? <Text style={local.note}>{activePin(pins) ? "Chạm vào điểm xanh để mở đơn đang giao, điểm xám để xem đơn chờ." : "Chạm vào một điểm trên bản đồ để xem đơn."}</Text> : null}
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void load()} style={[local.locate, busy && local.disabled]}>
             {busy ? <ActivityIndicator color={colors.primary} /> : <AppIcon icon={Crosshair} size="sm" color={colors.primary} />}
             <Text style={local.secondaryText}>Vị trí của tôi</Text>
@@ -169,6 +202,10 @@ const local = StyleSheet.create({
   secondaryText: { ...textStyles.labelSmall, color: colors.primary },
   locate: { alignItems: "center", borderColor: colors.border, borderRadius: radius.sm, borderWidth: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: touchTarget },
   note: { ...textStyles.caption, textAlign: "center" },
+  unlocated: { backgroundColor: colors.warningSoft, borderRadius: radius.md, gap: spacing.sm, padding: spacing.md },
+  unlocatedTitle: { ...textStyles.label, color: colors.warning, flex: 1 },
+  call: { alignItems: "center", backgroundColor: colors.success, borderRadius: radius.sm, flex: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: touchTarget },
+  route: { ...textStyles.label, color: colors.primary },
   notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, padding: spacing.md },
   error: { ...textStyles.bodySmall, color: colors.danger, textAlign: "center" },
   disabled: { opacity: 0.5 },

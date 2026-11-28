@@ -4,7 +4,7 @@ import { createGatewayClient, GatewayApiError } from "../notifications/gatewayAp
 import { ApiError, gatewayFetch } from "../../services/api";
 import { appendPhoto } from "../inventory/photoUpload";
 import type { UploadPhoto } from "../inventory/inventoryApi";
-import { acceptConflictText, type CashPeriod, type MapPin, type ShipperCash, type ShipperOrder, type ShipperScope } from "./shipper";
+import { acceptConflictText, type CashPeriod, type MapPin, type ShipperCash, type ShipperOrder, type ShipperScope, type UnlocatedOrder } from "./shipper";
 
 /** shopping-list-service shipper API (SHIPPER role + active account; the server checks both). */
 type Origin = { latitude: number; longitude: number } | null;
@@ -20,8 +20,14 @@ export const shipperApi = (accessToken: string | null) => {
     accept: async (id: string) => (await api.post<{ data: { order: ShipperOrder } }>(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/accept`)).data.order,
     deliver: async (id: string) => (await api.post<{ data: { order: ShipperOrder } }>(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/deliver`)).data.order,
     fail: async (id: string, reason: string) => (await api.post<{ data: { order: ShipperOrder } }>(`/api/shopping-list/shipper/orders/${encodeURIComponent(id)}/fail`, { reason })).data.order,
-    /** "Bản đồ": my SHIPPING orders and nearby waiting orders (the position is used for distances, never stored). */
-    map: async (origin: Origin): Promise<MapPin[]> => (await api.get<{ data: { pins: MapPin[] } }>(`/api/shopping-list/shipper/map${origin ? `?${at(origin)}` : ""}`)).data.pins,
+    /**
+     * "Bản đồ": my active delivery and nearby waiting orders as pins, plus my active delivery when it has no position
+     * (the position is used for distances, never stored).
+     */
+    map: async (origin: Origin): Promise<{ pins: MapPin[]; unlocatedActive: UnlocatedOrder[] }> => {
+      const data = (await api.get<{ data: { pins: MapPin[]; unlocatedActive?: UnlocatedOrder[] } }>(`/api/shopping-list/shipper/map${origin ? `?${at(origin)}` : ""}`)).data;
+      return { pins: data.pins, unlocatedActive: data.unlocatedActive ?? [] };
+    },
     /** "Tiền thu": my delivered orders' COD in the period (Vietnam days). */
     cash: async (period: CashPeriod, offset: number): Promise<ShipperCash> => (await api.get<{ data: ShipperCash }>(`/api/shopping-list/shipper/cash?period=${period}&offset=${offset}`)).data,
     /** Hồ sơ: my phone and delivered count. */
