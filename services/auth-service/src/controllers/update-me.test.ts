@@ -66,3 +66,73 @@ test("PATCH /me accepts only the user's own uploaded avatar, and null to remove 
   assert.equal(isOwnAvatarUrl(userId, avatar), true);
   assert.equal(isOwnAvatarUrl(userId, `${avatar}?x=1`), false);
 });
+
+/** A shipper (or another role) behind the real AuthService.updateProfile, with other accounts for the uniqueness check. */
+const phoneServiceWith = (role: string, others: Array<{ id: string; phone: string | null }> = []) => {
+  const user = { id: userId, email: "shipper@example.com", fullName: "Tài", avatarUrl: null as string | null, role, isVerified: true, phone: "0901111111" as string | null };
+  const prisma = {
+    user: {
+      findUnique: async () => user,
+      findFirst: async ({ where }: { where: { phone: { in: string[] }; id: { not: string } } }) =>
+        others.find((other) => other.id !== where.id.not && other.phone !== null && where.phone.in.includes(other.phone)) ?? null,
+      update: async ({ data }: { data: Partial<typeof user> }) => Object.assign(user, data),
+    },
+  };
+  const service = new AuthService(prisma as never);
+  (service as unknown as { verifyAccessToken: () => { sub: string } }).verifyAccessToken = () => ({ sub: userId });
+  return { service, user };
+};
+
+test("phone numbers: Vietnamese mobile only, stored as 0xxxxxxxxx (spaces, dots, +84 / 84 accepted)", async () => {
+  const { normalizeVnPhone, phoneVariants } = await import("../phone");
+  assert.equal(normalizeVnPhone("0901 234 567"), "0901234567");
+  assert.equal(normalizeVnPhone("+84 901.234.567"), "0901234567");
+  assert.equal(normalizeVnPhone("84901234567"), "0901234567");
+  assert.equal(normalizeVnPhone("090-123-4567"), "0901234567");
+  assert.equal(normalizeVnPhone("0123456789"), null); // 01x is no longer a mobile prefix
+  assert.equal(normalizeVnPhone("12345"), null);
+  assert.equal(normalizeVnPhone("09012345678"), null);
+  assert.deepEqual(phoneVariants("0901234567"), ["0901234567", "+84901234567", "84901234567"]);
+});
+
+test("PATCH /me: a shipper changes their phone (normalized, returned on the user); invalid 400; taken 409; other roles 403", async () => {
+  const logged: string[] = [];
+  const original = console.info;
+  console.info = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+  try {
+    const taken = [{ id: "22222222-2222-4222-8222-222222222222", phone: "+84912345678" }];
+    const { service, user } = phoneServiceWith("SHIPPER", taken);
+    await withServer(service, async (base) => {
+      const saved = await patch(base, { phone: "+84 902.345.678" });
+      assert.equal(saved.status, 200);
+      assert.equal(user.phone, "0902345678");
+      assert.equal((await saved.json()).user.phone, "0902345678");
+      const invalid = await patch(base, { phone: "12345" });
+      assert.equal(invalid.status, 400);
+      assert.equal((await invalid.json()).code, "INVALID_PHONE");
+      // Another account already has it (stored in an older +84 form): refused, nothing changes.
+      const clash = await patch(base, { phone: "0912 345 678" });
+      assert.equal(clash.status, 409);
+      assert.deepEqual(await clash.json(), { error: "Số điện thoại đã được sử dụng", code: "PHONE_TAKEN" });
+      assert.equal(user.phone, "0902345678");
+      // Its own number again: fine (no clash with itself).
+      assert.equal((await patch(base, { phone: "0902345678" })).status, 200);
+    });
+    // The audit line never contains the number.
+    assert.equal(logged.some((line) => /\d{9}/.test(line)), false);
+    assert.equal(logged.length, 1);
+    for (const role of ["USER", "ADMIN"]) {
+      const other = phoneServiceWith(role);
+      await withServer(other.service, async (base) => {
+        const refused = await patch(base, { phone: "0903456789" });
+        assert.equal(refused.status, 403);
+        assert.equal((await refused.json()).code, "PHONE_SHIPPER_ONLY");
+        assert.equal(other.user.phone, "0901111111");
+        // Their name still saves as before.
+        assert.equal((await patch(base, { fullName: "Lan" })).status, 200);
+      });
+    }
+  } finally {
+    console.info = original;
+  }
+});

@@ -7,7 +7,8 @@ import {
   familyQuerySchema,
   generateBodySchema,
   idParamSchema,
-  updateItemBodySchema, checkoutBodySchema, checkoutPreviewBodySchema, spendingQuerySchema, adminOrdersQuerySchema, revenueQuerySchema, ordersQuerySchema, shipperOrdersQuerySchema, failOrderBodySchema } from "../validators/shopping-list.validator";
+  updateItemBodySchema, checkoutBodySchema, checkoutPreviewBodySchema, spendingQuerySchema, adminOrdersQuerySchema, revenueQuerySchema, ordersQuerySchema, shipperOrdersQuerySchema, failOrderBodySchema, shipperMapQuerySchema } from "../validators/shopping-list.validator";
+import { DeliveryPhotoService } from "../services/delivery-photo.service";
 import { OrdersService } from "../services/orders.service";
 import { PromotionsService, promotionInputSchema } from "../services/promotions.service";
 import { AdminOrdersService } from "../services/admin-orders.service";
@@ -256,6 +257,75 @@ export class ShoppingListController {
     try {
       const { id } = idParamSchema.parse(req.params);
       res.json({ success: true, data: { order: await OrdersService.deliver(id, auth(req).authUser.userId) } });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Shipper: POST /shipper/orders/:id/delivery-photo (multipart, one image): own order, SHIPPING or DELIVERED (any time). */
+  static async uploadDeliveryPhoto(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { id } = idParamSchema.parse(req.params);
+      const contentType = req.header("content-type") ?? "";
+      if (!/^multipart\/form-data\b/i.test(contentType) || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ success: false, code: "INVALID_UPLOAD", message: "Gửi ảnh dạng multipart/form-data." });
+        return;
+      }
+      res.status(201).json({ success: true, data: await DeliveryPhotoService.upload(id, auth(req).authUser.userId, req.body, contentType) });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Admin: GET /admin/orders/:id/delivery-photo, the JPEG (never cached by shared caches). */
+  static async adminDeliveryPhoto(req: Request, res: Response, next: NextFunction) {
+    try {
+      const photo = await DeliveryPhotoService.adminPhoto(idParamSchema.parse(req.params).id);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.type("image/jpeg").send(photo);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Owning shipper: GET /shipper/orders/:id/delivery-photo, the photo they took for their own order (404 otherwise). */
+  static async shipperDeliveryPhoto(req: Request, res: Response, next: NextFunction) {
+    try {
+      const photo = await DeliveryPhotoService.shipperPhoto(idParamSchema.parse(req.params).id, auth(req).authUser.userId);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.type("image/jpeg").send(photo);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Shipper: GET /shipper/map?lat&lng: own SHIPPING orders and nearby waiting orders as pins. */
+  static async shipperMap(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { lat, lng } = shipperMapQuerySchema.parse(req.query);
+      const origin = lat !== undefined && lng !== undefined ? { latitude: lat, longitude: lng } : null;
+      res.json({ success: true, data: await OrdersService.shipperMap(auth(req).authUser.userId, origin) });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Shipper: GET /shipper/cash?period=today|7d|month&offset: cash collected on delivery (own orders only). */
+  static async shipperCash(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { period, offset } = revenueQuerySchema.parse(req.query);
+      res.json({ success: true, data: await RevenueService.shipperCash(auth(req).authUser.userId, period, offset) });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** Shipper: GET /shipper/profile: own phone and delivered count (Hồ sơ). */
+  static async shipperProfile(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json({ success: true, data: await OrdersService.shipperProfile(auth(req).authUser.userId) });
     } catch (err) {
       next(err);
     }

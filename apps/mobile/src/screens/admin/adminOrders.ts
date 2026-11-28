@@ -20,8 +20,13 @@ export type AdminOrderDetail = {
   subtotal: number; promotionName: string | null; discountAmount: number; total: number; codAmount: number; itemCount: number; failReason: string | null;
   shipper: { name: string | null; phone: string | null } | null;
   timeline: Array<{ status: AdminOrderStatus; at: string }>;
+  /** Proof-of-delivery photo taken by the shipper (admins only; loaded with AuthImage); null when none. */
+  deliveryPhoto?: { url: string; takenAt: string | null; replacements?: number } | null;
   items: Array<{ id: string; name: string; quantity: number; unit: string; unitLabel: string | null; unitPrice: number | null; originalUnitPrice: number | null; lineTotal: number | null }>;
 };
+
+/** "Đã thay ảnh 2 lần" under the delivery photo; nothing when it was never replaced. */
+export const replacedText = (replacements: number | undefined): string | null => (replacements && replacements > 0 ? `Đã thay ảnh ${replacements} lần` : null);
 
 export type TagTone = "neutral" | "warning" | "success" | "danger";
 /** The status tag at the top right of a card (and in the detail): label and colour tone. */

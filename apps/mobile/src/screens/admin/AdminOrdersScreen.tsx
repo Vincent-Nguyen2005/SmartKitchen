@@ -1,9 +1,11 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, FlatList, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ban, MapPin, Package, Phone, RefreshCw, Search, Truck, UserMinus, UserRound, X } from "lucide-react-native";
+import { Ban, ImageOff, MapPin, Package, Phone, RefreshCw, Search, Truck, UserMinus, UserRound, X } from "lucide-react-native";
 import { AppIcon, IconButton, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
+import AuthImage from "../../components/AuthImage";
+import { useSession } from "../../services/session";
 import { formatVnd } from "../../services/format";
 import { useGatewayApi } from "../notifications/useGatewayApi";
 import { errorMessage, query } from "../notifications/gatewayApi";
@@ -12,7 +14,7 @@ import { orderTime } from "../shopping-cart/orders";
 import { amountText } from "../shopping-cart/unitDisplay";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  canCancel, canUnassign, cancelConfirm, HIGHLIGHT_MS, itemsLine, LIVE_REFRESH_MS, mergeLive, orderCardLabel, shortAddress, shouldRefreshNow, sortByLastChange,
+  canCancel, canUnassign, cancelConfirm, HIGHLIGHT_MS, itemsLine, LIVE_REFRESH_MS, mergeLive, orderCardLabel, replacedText, shortAddress, shouldRefreshNow, sortByLastChange,
   STATUS_TAGS, statusLabel, unassignConfirm, type AdminOrderDetail, type AdminOrderList, type AdminOrderStatus, type AdminOrderSummary, type TagTone,
 } from "./adminOrders";
 
@@ -194,6 +196,8 @@ function OrderSheet({ orderId, onClose, onChanged }: { orderId: string | null; o
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"cancel" | "unassign" | null>(null);
+  const [photoLarge, setPhotoLarge] = useState(false);
+  const { accessToken } = useSession();
   const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {
@@ -205,7 +209,7 @@ function OrderSheet({ orderId, onClose, onChanged }: { orderId: string | null; o
       setError(errorMessage(caught));
     }
   }, [api, orderId]);
-  useEffect(() => { setOrder(null); void load(); }, [load]);
+  useEffect(() => { setOrder(null); setPhotoLarge(false); void load(); }, [load]);
 
   const act = async (action: "cancel" | "unassign") => {
     if (!order) return;
@@ -246,6 +250,16 @@ function OrderSheet({ orderId, onClose, onChanged }: { orderId: string | null; o
                 <Section title="Người giao">
                   <InfoRow icon={Truck} text={order.shipper.name ?? "Chưa có tên"} />
                   {order.shipper.phone ? <InfoRow icon={Phone} text={order.shipper.phone} onPress={() => void Linking.openURL(`tel:${order.shipper?.phone}`)} label="Gọi người giao" /> : null}
+                </Section>
+              ) : null}
+              {order.deliveryPhoto ? (
+                // Proof of delivery from the shipper: admins only (customers never receive it). Tap to enlarge.
+                <Section title="Ảnh giao hàng">
+                  <Pressable accessibilityRole="imagebutton" accessibilityLabel="Ảnh giao hàng, chạm để phóng to" onPress={() => setPhotoLarge(true)} style={local.proofThumb}>
+                    <AuthImage url={order.deliveryPhoto.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng" style={local.proofImage} fallback={<View style={local.proofFallback}><AppIcon icon={ImageOff} size="md" color={colors.muted} /></View>} />
+                  </Pressable>
+                  {order.deliveryPhoto.takenAt ? <Text style={local.meta}>Chụp lúc {orderTime(order.deliveryPhoto.takenAt)}</Text> : null}
+                  {replacedText(order.deliveryPhoto.replacements) ? <Text style={local.meta}>{replacedText(order.deliveryPhoto.replacements)}</Text> : null}
                 </Section>
               ) : null}
               <Section title={`Hóa đơn · ${order.itemCount} món`}>
@@ -296,6 +310,14 @@ function OrderSheet({ orderId, onClose, onChanged }: { orderId: string | null; o
           {dialog}
         </SafeAreaView>
       </View>
+      {order?.deliveryPhoto ? (
+        <Modal animationType="fade" transparent visible={photoLarge} onRequestClose={() => setPhotoLarge(false)}>
+          <View style={local.proofViewer}>
+            <AuthImage url={order.deliveryPhoto.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng phóng to" style={local.proofLarge} resizeMode="contain" fallback={<ActivityIndicator color={colors.surface} />} />
+            <View style={local.proofClose}><IconButton icon={X} accessibilityLabel="Đóng ảnh" color={colors.surface} onPress={() => setPhotoLarge(false)} /></View>
+          </View>
+        </Modal>
+      ) : null}
     </Modal>
   );
 }
@@ -354,6 +376,12 @@ const local = StyleSheet.create({
   sheetBody: { gap: spacing.md, padding: spacing.lg },
   section: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, gap: spacing.sm, padding: spacing.lg },
   sectionTitle: { ...textStyles.label },
+  proofThumb: { alignSelf: "flex-start", borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, height: 160, overflow: "hidden", width: 160 },
+  proofImage: { height: "100%", width: "100%" },
+  proofFallback: { alignItems: "center", backgroundColor: colors.background, flex: 1, justifyContent: "center" },
+  proofViewer: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.92)", flex: 1, justifyContent: "center" },
+  proofLarge: { height: "80%", width: "100%" },
+  proofClose: { position: "absolute", right: spacing.md, top: spacing.xl },
   infoRow: { alignItems: "flex-start", flexDirection: "row", gap: spacing.sm, minHeight: 28 },
   info: { ...textStyles.body, flex: 1 },
   note: { ...textStyles.bodySmall, color: colors.warning },

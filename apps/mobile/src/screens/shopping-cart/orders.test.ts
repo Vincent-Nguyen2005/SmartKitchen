@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ADDRESS_CHANGED_HINT, NO_PIN, pinAfterTyping, pinWithAddress } from "./orders";
 import { addressFromNominatim, addressText, canCancel, deliveryProblem, isValidVnPhone, mapPickerHtml, nominatimUrl, ORDER_STATUS, orderTime, parsePinMessage, pinFromFrameEvent } from "./orders";
 
 test("status chips and cancel rule", () => {
@@ -65,4 +66,21 @@ test("web reverse geocoding (Nominatim): URL and Vietnamese address text", () =>
   assert.equal(addressFromNominatim({ address: { amenity: "Chợ Bến Thành", suburb: "Bến Thành", city: "Hồ Chí Minh" } }), "Chợ Bến Thành, Bến Thành, Hồ Chí Minh");
   assert.equal(addressFromNominatim({ display_name: "Đường X, Huyện Y, Việt Nam" }), "Đường X, Huyện Y");
   assert.equal(addressFromNominatim(null), "");
+});
+
+test("checkout: editing the address after setting a pin clears the pin and shows the hint; a new pin fills both again", () => {
+  const point = { latitude: 10.7769, longitude: 106.7009 };
+  const pinned = pinWithAddress(point, "12 Lê Lợi, Quận 1");
+  // The same text (or only spaces around it): the pin stays.
+  assert.deepEqual(pinAfterTyping(pinned, "  12 Lê Lợi, Quận 1 "), pinned);
+  // Another address: the pin is dropped (the server looks the typed address up on "Đặt hàng") and the hint shows.
+  const edited = pinAfterTyping(pinned, "12 Lê Lợi, Quận 3");
+  assert.deepEqual(edited, { point: null, pinnedAddress: null, addressChanged: true });
+  // Typing more without a pin changes nothing (the hint stays until a new pin).
+  assert.deepEqual(pinAfterTyping(edited, "12 Lê Lợi, Quận 3, TP.HCM"), edited);
+  assert.deepEqual(pinAfterTyping(NO_PIN, "abc"), NO_PIN);
+  // Map picker / "Dùng vị trí hiện tại": point and address together, hint gone.
+  const again = pinWithAddress({ latitude: 10.78, longitude: 106.69 }, "5 Hai Bà Trưng, Quận 1");
+  assert.deepEqual(again, { point: { latitude: 10.78, longitude: 106.69 }, pinnedAddress: "5 Hai Bà Trưng, Quận 1", addressChanged: false });
+  assert.equal(ADDRESS_CHANGED_HINT, "Địa chỉ đã đổi — chọn lại trên bản đồ hoặc để hệ thống tự tìm vị trí");
 });

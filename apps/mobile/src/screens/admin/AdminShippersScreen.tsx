@@ -9,7 +9,8 @@ import { Badge, Button, colors, Field, ScreenState, styles, useLayout } from "..
 import { deliveredText, filterShippers, NO_SHIPPER_MATCH, newShipperFieldsProblem, passwordFieldError, shipperActions, shipperDetailRows, statusText, toggleConfirm, type NewShipper, type ShipperAccount } from "./shippers";
 import { AdminListHeader } from "./AdminListHeader";
 import { PinnedHeader } from "./PinnedHeader";
-import { Avatar } from "./directoryUi";
+import UserAvatar from "../../components/UserAvatar";
+import { userAvatarProps } from "./userAvatar";
 
 const EMPTY: NewShipper = { name: "", phone: "", email: "", password: "" };
 
@@ -86,7 +87,7 @@ export default function AdminShippersScreen(): React.JSX.Element {
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.name ?? "Chưa có tên"}, ${statusText(item)}, ${deliveredText(item.deliveredCount)}`} accessibilityHint="Mở chi tiết người giao hàng" onPress={() => { setNotice(null); setDetail(item); }} style={({ pressed }) => [local.card, pressed && local.pressed]}>
             <View style={local.cardTop}>
-              <Avatar name={item.name} email={item.email} />
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><UserAvatar {...userAvatarProps(item)} size={40} /></View>
               <View style={local.flex}>
                 <Text style={local.name} numberOfLines={1}>{item.name ?? "Chưa có tên"}</Text>
                 <Text style={local.meta} numberOfLines={1}>{item.phone ?? "—"}</Text>
@@ -127,7 +128,7 @@ function DetailSheet({ account, busy, onClose, onReset, onToggle }: { account: S
         {account ? (
           <View style={local.sheet}>
             <View style={local.cardTop}>
-              <Avatar name={account.name} email={account.email} />
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><UserAvatar {...userAvatarProps(account)} size={40} /></View>
               <Text style={[local.sheetTitle, local.flex]} accessibilityRole="header" numberOfLines={1}>{account.name ?? "Chưa có tên"}</Text>
               <StatusBadge account={account} />
             </View>

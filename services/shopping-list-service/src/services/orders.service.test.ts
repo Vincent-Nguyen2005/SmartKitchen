@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => {
       return { count: hit.length };
     }),
     findMany: vi.fn(async ({ where }: { where: Record<string, any> }) => db.orders.filter((row) => match(row, where)).map((order) => ({ ...order, items: db.lines.filter((line) => line.purchaseId === order.id) }))),
-    count: vi.fn(async () => db.orders.length),
+    count: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) => db.orders.filter((row) => !where || match(row, where)).length),
   };
   const shoppingItem = {
     findMany: vi.fn(async ({ where }: { where: Record<string, any> }) => db.lines.filter((line) => match(line, where))),
@@ -40,14 +40,17 @@ const mocks = vi.hoisted(() => {
   const purchaseHistory = { upsert: vi.fn(async (args: unknown) => { db.history.push(args); return args; }) };
   // Running checkout promotions (the service filters by date in the query; tests store only running ones).
   const checkoutPromotion = { findMany: vi.fn(async () => db.promotions) };
-  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn() };
+  // $executeRaw: the per-shipper advisory lock of accept (Postgres serializes it; nothing to do in memory).
+  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn(), $executeRaw: vi.fn(async () => 1),
+    // Who took each order's current photo (latest first); none unless a test says so.
+    deliveryPhotoLog: { findMany: vi.fn(async () => [] as Array<{ orderId: string; shipperId: string }>) } };
   prisma.$transaction.mockImplementation(async (run: (tx: typeof prisma) => Promise<unknown>) => run(prisma));
   return { prisma, axios: { post: vi.fn(), get: vi.fn(async () => ({ data: { items: [] } })) } };
 });
 vi.mock("../lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("axios", () => ({ default: mocks.axios }));
 
-import { OrdersService, vnDayPlus } from "./orders.service";
+import { OrdersService, setGeocoder, vnDayPlus } from "./orders.service";
 import { checkoutBodySchema } from "../validators/shopping-list.validator";
 import { requireShipper } from "../middleware/auth.middleware";
 import { ShoppingListController } from "../controllers/shopping-list.controller";
@@ -90,6 +93,27 @@ describe("placing an order (Đặt hàng, COD)", () => {
     expect(db.lines[0]).toMatchObject({ paidUnitPrice: 108000, lineTotal: 162000, shelfLifeDays: 3, groupName: "Thịt" });
     // Everything ordered: the cart (list) is completed.
     expect(mocks.prisma.shoppingList.update).toHaveBeenCalledWith({ where: { id: listId }, data: { status: "COMPLETED", activeFamilyId: null } });
+  });
+
+  it("typed address without a map pin: geocoded at checkout; no result → the order is placed without a position", async () => {
+    const lookups: string[] = [];
+    setGeocoder(async (address) => { lookups.push(address); return { latitude: 10.7769, longitude: 106.7009 }; });
+    try {
+      db.lines.push(cartLine("55555555-5555-4555-8555-555555555551"));
+      const located = await OrdersService.place(familyId, buyer, { ...delivery, latitude: null, longitude: null }, [], new Map());
+      expect(located).toMatchObject({ latitude: 10.7769, longitude: 106.7009 });
+      expect(lookups).toEqual([delivery.address]);
+      setGeocoder(async () => null);
+      db.lines.push(cartLine("55555555-5555-4555-8555-555555555553"));
+      const unlocated = await OrdersService.place(familyId, buyer, { ...delivery, latitude: undefined, longitude: undefined }, [], new Map());
+      expect(unlocated).toMatchObject({ status: "PENDING", latitude: null, longitude: null });
+      // A pin from the phone is never replaced by a lookup.
+      setGeocoder(async () => { throw new Error("must not be called"); });
+      db.lines.push(cartLine("55555555-5555-4555-8555-555555555554"));
+      expect(await OrdersService.place(familyId, buyer, delivery, [], new Map())).toMatchObject({ latitude: delivery.latitude, longitude: delivery.longitude });
+    } finally {
+      setGeocoder(null);
+    }
   });
 
   it("Kho unavailable: 503 and nothing is written (the cart stays)", async () => {
@@ -198,7 +222,7 @@ describe("authorization", () => {
   it("the shipper sees delivery data and a receipt only (no family, buyer or other user data)", async () => {
     await place();
     const [order] = await OrdersService.shipperList(shipper, "available");
-    expect(Object.keys(order).sort()).toEqual(["codAmount", "deliveredAt", "deliveryAddress", "discountAmount", "distanceKm", "failReason", "failedAt", "id", "itemCount", "items", "latitude", "longitude", "note", "orderedAt", "paymentMethod", "promotionName", "receiverName", "receiverPhone", "shippingAt", "status", "subtotal"]);
+    expect(Object.keys(order).sort()).toEqual(["codAmount", "deliveredAt", "deliveryAddress", "deliveryPhoto", "discountAmount", "distanceKm", "failReason", "failedAt", "hasDeliveryPhoto", "id", "itemCount", "items", "latitude", "longitude", "note", "orderedAt", "paymentMethod", "promotionName", "receiverName", "receiverPhone", "shippingAt", "status", "subtotal"]);
     expect(order).not.toHaveProperty("familyId");
     expect(order).not.toHaveProperty("buyerUserId");
     // Receipt: unit price after discount, the original when discounted, line total; COD = total.
@@ -217,6 +241,79 @@ describe("authorization", () => {
     vi.unstubAllGlobals();
     expect(response.statusCode).toBe(403);
     expect(mocks.prisma.purchase.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("one active delivery per shipper", () => {
+  /** Two orders waiting; the in-memory transaction is serialized like the per-shipper advisory lock in Postgres. */
+  const twoOrders = async () => {
+    const first = await place();
+    const second = await place();
+    let chain = Promise.resolve();
+    mocks.prisma.$transaction.mockImplementation((run: (tx: typeof mocks.prisma) => Promise<unknown>) => {
+      const next = chain.then(() => run(mocks.prisma));
+      chain = next.then(() => undefined, () => undefined);
+      return next;
+    });
+    return { first, second };
+  };
+
+  it("two quick accepts by the same shipper: only one succeeds, the other gets 409 'Bạn đang giao một đơn khác'", async () => {
+    const { first, second } = await twoOrders();
+    const results = await Promise.allSettled([OrdersService.accept(first.id, shipper), OrdersService.accept(second.id, shipper)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const refused = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ statusCode: 409, code: "SHIPPER_BUSY", message: "Bạn đang giao một đơn khác" });
+    expect(db.orders.filter((order) => order.status === "SHIPPING" && order.shipperId === shipper)).toHaveLength(1);
+    // The lock is taken for this shipper inside the accept transaction.
+    expect(mocks.prisma.$executeRaw).toHaveBeenCalled();
+  });
+
+  it("two shippers on the same order: one wins, the other gets 'Đơn đã có người nhận.'", async () => {
+    const { first } = await twoOrders();
+    const results = await Promise.allSettled([OrdersService.accept(first.id, shipper), OrdersService.accept(first.id, otherShipper)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect((results.find((result) => result.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ statusCode: 409, code: "ORDER_NOT_AVAILABLE" });
+  });
+
+  it("the slot is free again after Đã giao, Không giao được, admin 'Gỡ người giao' and a locked account", async () => {
+    const { first, second } = await twoOrders();
+    const busy = () => OrdersService.accept(second.id, shipper);
+    // Đã giao frees it.
+    await OrdersService.accept(first.id, shipper);
+    await expect(busy()).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.deliver(first.id, shipper);
+    await OrdersService.accept(second.id, shipper);
+    // Không giao được frees it.
+    const third = await place();
+    await expect(OrdersService.accept(third.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.fail(second.id, shipper, "Không liên lạc được");
+    await OrdersService.accept(third.id, shipper);
+    // Admin "Gỡ người giao" frees it (the admin detail it returns reads every status time: unset ones are null).
+    const fourth = await place();
+    for (const order of db.orders) for (const key of ["shippingAt", "deliveredAt", "cancelledAt", "failedAt"]) order[key] ??= null;
+    await expect(OrdersService.accept(fourth.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    (mocks.prisma as unknown as { orderAuditLog: unknown }).orderAuditLog = { create: vi.fn(async () => ({})) };
+    const { AdminOrdersService } = await import("./admin-orders.service");
+    await AdminOrdersService.unassign("99999999-9999-4999-8999-999999999999", third.id);
+    expect(db.orders.find((order) => order.id === third.id)).toMatchObject({ status: "PENDING", shipperId: null });
+    await OrdersService.accept(fourth.id, shipper);
+    // A locked account's delivery goes back to waiting: the slot is free when it is unlocked.
+    expect(await OrdersService.releaseShipper(shipper)).toBe(1);
+    await OrdersService.accept(third.id, shipper);
+    expect(db.orders.filter((order) => order.status === "SHIPPING" && order.shipperId === shipper).map((order) => order.id)).toEqual([third.id]);
+  });
+
+  it("older data with two SHIPPING orders for one shipper: kept as they are, new accepts blocked until both are finished", async () => {
+    const { first, second } = await twoOrders();
+    const third = await place();
+    Object.assign(db.orders.find((order) => order.id === first.id) as Record<string, unknown>, { status: "SHIPPING", shipperId: shipper });
+    Object.assign(db.orders.find((order) => order.id === second.id) as Record<string, unknown>, { status: "SHIPPING", shipperId: shipper });
+    await expect(OrdersService.accept(third.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.deliver(first.id, shipper);
+    await expect(OrdersService.accept(third.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.deliver(second.id, shipper);
+    await OrdersService.accept(third.id, shipper);
   });
 });
 
@@ -295,6 +392,43 @@ describe("shipper phase B2", () => {
     expect(shown).toMatchObject({ status: "SHIPPING", shipper: { name: "Anh Tài", phone: "0912345678" } });
     expect(shown).not.toHaveProperty("shipperId");
     expect(JSON.stringify(shown)).not.toContain("x@example.com");
+  });
+
+  it("a shipper's new phone number shows on the customer's SHIPPING order at once (profiles are read fresh, never cached)", async () => {
+    process.env.INTERNAL_API_KEY = "k".repeat(40);
+    const order = await place();
+    let phone = "0911111111";
+    mocks.axios.post.mockImplementation(async (url: string) => (String(url).includes("/profiles")
+      ? { data: { items: [{ id: shipper, name: "Anh Tài", phone }] } }
+      : { data: { success: true, data: {} } }));
+    await OrdersService.accept(order.id, shipper);
+    expect((await OrdersService.list(familyId)).items[0].shipper).toEqual({ name: "Anh Tài", phone: "0911111111" });
+    phone = "0922222222"; // changed in Hồ sơ (auth-service PATCH /me)
+    expect((await OrdersService.list(familyId)).items[0].shipper).toEqual({ name: "Anh Tài", phone: "0922222222" });
+    expect((await OrdersService.shipperProfile(shipper)).phone).toBe("0922222222");
+  });
+
+  it("customer endpoints never return the proof-of-delivery photo (admins only), even when the order has one", async () => {
+    const order = await place();
+    expect(order).not.toHaveProperty("deliveryPhotoFile");
+    await OrdersService.accept(order.id, shipper);
+    Object.assign(db.orders[0], { deliveryPhotoFile: "a".repeat(32) + ".jpg", deliveryPhotoAt: new Date() });
+    const [listed] = (await OrdersService.list(familyId)).items;
+    expect(JSON.stringify(listed)).not.toMatch(/deliveryPhoto/);
+    // The shipper who took it gets their own photo through the shipper route (never the stored file name).
+    mocks.prisma.deliveryPhotoLog.findMany.mockResolvedValue([{ orderId: order.id, shipperId: shipper }]);
+    const [mine] = await OrdersService.shipperList(shipper, "mine");
+    expect(mine.hasDeliveryPhoto).toBe(true);
+    expect(mine.deliveryPhoto?.url).toMatch(new RegExp(`^/api/shopping-list/shipper/orders/${order.id}/delivery-photo\\?v=\\d+$`));
+    expect(JSON.stringify(mine)).not.toMatch(/deliveryPhotoFile|a{32}\.jpg/);
+    // A shipper who took over the order later never sees the previous shipper's photo.
+    mocks.prisma.deliveryPhotoLog.findMany.mockResolvedValue([{ orderId: order.id, shipperId: otherShipper }]);
+    const [taken] = await OrdersService.shipperList(shipper, "mine");
+    expect(taken).toMatchObject({ hasDeliveryPhoto: false, deliveryPhoto: null });
+    // A cancelled order (customer cancel) is returned without it as well.
+    const second = await place();
+    Object.assign(db.orders[1], { deliveryPhotoFile: "b".repeat(32) + ".jpg" });
+    expect(JSON.stringify(await OrdersService.cancel(second.id, familyId))).not.toMatch(/deliveryPhoto/);
   });
 });
 

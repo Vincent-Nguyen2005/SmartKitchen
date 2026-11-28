@@ -1,26 +1,39 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Archive, Banknote, Clock3, LogOut, MapPin, Navigation, PackageCheck, RefreshCw, Truck } from "lucide-react-native";
-import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
-import { SegmentTabs } from "../../components/SegmentTabs";
+import { Archive, Banknote, Camera, CircleUserRound, Clock3, History, Inbox, Map as MapIcon, MapPin, Navigation, PackageCheck, Phone, RefreshCw, Truck, Wallet } from "lucide-react-native";
+import { AppIcon, colors, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
+import { topTabStyles, TopTabButton } from "../../components/TopTab";
+import { CaptureBar, type CaptureBarAction } from "../../components/CaptureBar";
 import { useSession } from "../../services/session";
 import ShipperOrderDetail from "./ShipperOrderDetail";
-import { codText, distanceText, itemCountText, placedText, SHIPPER_TABS, shortAddress, type ShipperOrder, type ShipperScope } from "./shipper";
+import ShipperMap from "./ShipperMap";
+import ShipperCash from "./ShipperCash";
+import ShipperProfileSheet from "./ShipperProfileSheet";
+import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
+import {
+  ACCEPT_BLOCKED_TEXT, acceptBlocked, codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
+  type ShipperBarKey, type ShipperOrder, type ShipperScope, type ShipperTopTab,
+} from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
 import { positionOnce } from "../../services/location";
 
 type Props = { onSignOut: () => void };
+const BAR_ICONS = { photo: Camera, map: MapIcon, cash: Wallet } as const;
+const TOP_TAB_ICONS: Record<ShipperTopTab, LucideIcon> = { available: Inbox, mine: Truck, history: History, profile: CircleUserRound };
+const BAR_ACTIONS: ReadonlyArray<CaptureBarAction<ShipperBarKey>> = SHIPPER_BAR.map((action) => ({ ...action, icon: BAR_ICONS[action.key] }));
 type Origin = { latitude: number; longitude: number } | null;
 const AUTO_REFRESH_MS = 30_000;
 
 /**
  * The shipper shell (role SHIPPER): only orders. "Đơn chờ" (waiting, nearest first when the phone's location is
  * known, else oldest first; refreshed every 30 s while shown), "Đang giao" (mine), "Lịch sử" (mine, delivered or
- * failed, last 30 days). A card opens the order detail with the actions.
+ * failed, last 30 days). A card opens the order detail with the actions. Top bar (shared TopTab look): Đơn chờ ·
+ * Đang giao · Lịch sử · Hồ sơ (the profile sheet: avatar, name, phone, email, delivered count, Đăng xuất). Bottom bar (shared CaptureBar): Chụp ảnh (proof of delivery for a SHIPPING
+ * order) · Bản đồ · Tiền thu.
  */
 export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
-  const { user, accessToken } = useSession();
+  const { accessToken } = useSession();
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [scope, setScope] = useState<ShipperScope>("available");
   const [lists, setLists] = useState<Partial<Record<ShipperScope, ShipperOrder[]>>>({});
@@ -28,6 +41,11 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   const [refreshing, setRefreshing] = useState(false);
   const [origin, setOrigin] = useState<Origin>(null);
   const [openedId, setOpenedId] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [cashOpen, setCashOpen] = useState(false);
+  const [photoOrder, setPhotoOrder] = useState<ShipperOrder | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const listRef = useRef<FlatList<ShipperOrder>>(null);
   const requestId = useRef(0);
 
@@ -54,6 +72,9 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   }, [api, origin]);
 
   useEffect(() => { void load(scope); listRef.current?.scrollToOffset({ offset: 0, animated: false }); }, [scope, load]);
+  // My active delivery decides whether "Nhận đơn" is enabled anywhere (Đơn chờ, detail, map): loaded on open too.
+  useEffect(() => { if (scope !== "mine") void load("mine", "silent"); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  const blocked = acceptBlocked(lists.mine);
 
   // "Đơn chờ": every 30 s while shown and the app is in the foreground.
   useEffect(() => {
@@ -63,32 +84,57 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
     return () => { clearInterval(timer); subscription.remove(); };
   }, [scope, openedId, load]);
 
+  /** Bottom bar. Chụp ảnh: straight to my active order's photo sheet (one active delivery at a time). */
+  const onBar = async (key: ShipperBarKey) => {
+    setNotice(null);
+    if (key === "map") { setMapOpen(true); return; }
+    if (key === "cash") { setCashOpen(true); return; }
+    let mine = lists.mine;
+    try {
+      mine = await api.list("mine", origin);
+      setLists((current) => ({ ...current, mine }));
+    } catch (caught) {
+      if (!mine) { setNotice(shipperErrorText(caught, "load")); return; }
+    }
+    const target = photoTarget(mine ?? []);
+    if (target.kind === "none") setNotice(NO_SHIPPING_ORDER_TEXT);
+    else setPhotoOrder(target.order);
+  };
+
   const orders = lists[scope];
   const error = errors[scope];
   const open = useCallback((order: ShipperOrder) => setOpenedId(order.id), []);
   const empty = SCOPE_EMPTY[scope];
 
   return (
-    <SafeAreaView style={local.screen} edges={["top", "left", "right"]}>
-      <View style={local.header}>
-        <View style={local.headerIcon}><AppIcon icon={Truck} color={colors.primary} /></View>
-        <View style={local.headerText}>
-          <Text style={local.headerTitle} numberOfLines={1}>{user?.fullName?.trim() || "Người giao hàng"}</Text>
-          <Text style={local.headerSub}>Người giao hàng</Text>
-        </View>
-        <IconButton icon={LogOut} accessibilityLabel="Đăng xuất" onPress={onSignOut} />
-      </View>
-      <View style={local.tabs}>
-        <SegmentTabs<ShipperScope> options={SHIPPER_TABS} value={scope} onChange={setScope} />
+    // Bottom edge too: the bottom bar sits above the home indicator, and the list ends above the bar.
+    <SafeAreaView style={local.screen} edges={["top", "bottom", "left", "right"]}>
+      {/* Content starts right under the bar (no header block). */}
+      <View style={[topTabStyles.bar, local.topTabs]} accessibilityRole="tablist">
+        {SHIPPER_TOP_TABS.map((tab) => (
+          <TopTabButton
+            key={tab.key}
+            label={tab.label}
+            icon={TOP_TAB_ICONS[tab.key]}
+            flex={1}
+            role={tab.key === "profile" ? "button" : "tab"}
+            active={tab.key !== "profile" && tab.key === scope}
+            onPress={() => {
+              const next = topTabPress(scope, tab.key);
+              if (next.openProfile) setProfileOpen(true);
+              else setScope(next.scope);
+            }}
+          />
+        ))}
       </View>
       <FlatList
         ref={listRef}
         data={orders ?? []}
         keyExtractor={(order) => order.id}
-        renderItem={({ item }) => <OrderCard order={item} scope={scope} onOpen={open} />}
+        renderItem={({ item }) => <OrderCard order={item} scope={scope} onOpen={open} acceptBlocked={blocked} />}
         contentContainerStyle={local.content}
         ItemSeparatorComponent={Gap}
-        ListHeaderComponent={error && orders ? <Text style={local.inlineError} accessibilityRole="alert">{error}</Text> : undefined}
+        ListHeaderComponent={error && orders ? <Text style={local.inlineError} accessibilityRole="alert">{error}</Text> : notice ? <Text style={local.notice} accessibilityRole="alert">{notice}</Text> : undefined}
         ListEmptyComponent={orders === undefined && !error ? <Skeleton /> : error && !orders
           ? <StateView icon={RefreshCw} text={error} action="Thử lại" onAction={() => void load(scope)} />
           : <StateView icon={empty.icon} text={empty.text} />}
@@ -96,16 +142,36 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         showsVerticalScrollIndicator={false}
         initialNumToRender={8}
       />
+      <CaptureBar actions={BAR_ACTIONS} onPress={(key) => void onBar(key)} />
       <ShipperOrderDetail
         orderId={openedId}
         origin={origin}
         accessToken={accessToken}
         onClose={() => setOpenedId(null)}
+        acceptBlocked={blocked}
         onChanged={(next) => {
-          // The order moved between tabs: refresh what the shipper sees now and where it went.
+          // The order moved between tabs: refresh what the shipper sees now and where it went (and my active order).
           void load(scope, "silent");
+          if (scope !== "mine") void load("mine", "silent");
           if (next) setScope(next);
         }}
+      />
+      <ShipperProfileSheet visible={profileOpen} onClose={() => setProfileOpen(false)} onSignOut={onSignOut} />
+      <ShipperMap
+        visible={mapOpen}
+        accessToken={accessToken}
+        onClose={() => setMapOpen(false)}
+        // Close the map first: one full-screen modal at a time.
+        onOpenOrder={(id) => { setMapOpen(false); setTimeout(() => setOpenedId(id), 350); }}
+        onAccepted={() => { void load("available", "silent"); void load("mine", "silent"); }}
+        acceptBlocked={blocked}
+      />
+      <ShipperCash visible={cashOpen} accessToken={accessToken} onClose={() => setCashOpen(false)} />
+      <DeliveryPhotoSheet
+        order={photoOrder}
+        accessToken={accessToken}
+        onClose={() => setPhotoOrder(null)}
+        onSaved={() => { setPhotoOrder(null); setNotice(PHOTO_SAVED_TEXT); void load("mine", "silent"); void load("history", "silent"); }}
       />
     </SafeAreaView>
   );
@@ -117,7 +183,7 @@ const SCOPE_EMPTY: Record<ShipperScope, { icon: LucideIcon; text: string }> = {
   history: { icon: Archive, text: "Chưa có đơn trong 30 ngày qua" },
 };
 
-const OrderCard = memo(function OrderCard({ order, scope, onOpen }: { order: ShipperOrder; scope: ShipperScope; onOpen: (order: ShipperOrder) => void }): React.JSX.Element {
+const OrderCard = memo(function OrderCard({ order, scope, onOpen, acceptBlocked: blocked }: { order: ShipperOrder; scope: ShipperScope; onOpen: (order: ShipperOrder) => void; acceptBlocked: boolean }): React.JSX.Element {
   const distance = distanceText(order.distanceKm);
   const finished = order.status === "DELIVERED" || order.status === "FAILED";
   return (
@@ -145,6 +211,15 @@ const OrderCard = memo(function OrderCard({ order, scope, onOpen }: { order: Shi
           <View style={local.cod}><AppIcon icon={Banknote} size="sm" color={colors.text} /><Text style={local.codText}>{codText(order.codAmount)}</Text></View>
         )}
       </View>
+      {order.status === "PENDING" && blocked ? <Text style={local.blockedLine}>{ACCEPT_BLOCKED_TEXT}</Text> : null}
+      {order.status === "SHIPPING" && order.receiverPhone ? (
+        // One tap: a normal phone call (tel:), no in-app calling.
+        <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void Linking.openURL(telUrl(order.receiverPhone as string))}
+          style={({ pressed }) => [local.cardCall, pressed && local.pressed]}>
+          <AppIcon icon={Phone} size="sm" color={colors.primaryText} />
+          <Text style={local.cardCallText}>Gọi {order.receiverName ?? "người nhận"}</Text>
+        </Pressable>
+      ) : null}
     </Pressable>
   );
 });
@@ -189,12 +264,8 @@ function Skeleton(): React.JSX.Element {
 
 const local = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  header: { alignItems: "center", backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: 1, flexDirection: "row", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-  headerIcon: { alignItems: "center", backgroundColor: colors.primarySoft, borderRadius: radius.pill, height: 40, justifyContent: "center", width: 40 },
   headerText: { flex: 1, minWidth: 0 },
-  headerTitle: { ...textStyles.label },
-  headerSub: { ...textStyles.caption },
-  tabs: { backgroundColor: colors.surface, paddingBottom: spacing.sm, paddingHorizontal: spacing.lg },
+  topTabs: { flexDirection: "row" },
   content: { alignSelf: "center", maxWidth: 720, padding: spacing.lg, width: "100%" },
   card: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, padding: spacing.lg },
   pressed: { opacity: 0.75 },
@@ -211,6 +282,10 @@ const local = StyleSheet.create({
   chipSuccess: { backgroundColor: colors.successSoft },
   chipDanger: { backgroundColor: colors.dangerSoft },
   chipText: { ...textStyles.caption, fontWeight: "700" },
+  cardCall: { alignItems: "center", alignSelf: "flex-start", backgroundColor: colors.success, borderRadius: radius.pill, flexDirection: "row", gap: spacing.xs, marginTop: spacing.md, minHeight: touchTarget, paddingHorizontal: spacing.lg },
+  cardCallText: { ...textStyles.labelSmall, color: colors.primaryText },
+  blockedLine: { ...textStyles.caption, color: colors.muted, marginTop: spacing.sm },
+  notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, marginBottom: spacing.md, padding: spacing.md },
   inlineError: { ...textStyles.bodySmall, backgroundColor: colors.dangerSoft, borderRadius: radius.sm, color: colors.danger, marginBottom: spacing.md, padding: spacing.md },
   state: { alignItems: "center", gap: spacing.md, paddingVertical: spacing.xl * 2 },
   stateIcon: { alignItems: "center", backgroundColor: colors.primarySoft, borderRadius: radius.pill, height: 56, justifyContent: "center", width: 56 },

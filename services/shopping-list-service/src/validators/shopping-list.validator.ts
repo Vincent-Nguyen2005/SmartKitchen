@@ -108,6 +108,12 @@ export const revenueQuerySchema = z.object({
   offset: z.coerce.number().int().min(-120).max(0).default(0),
 });
 
+/** Shipper "Bản đồ": the phone's position (optional; used for distances only, never stored). */
+export const shipperMapQuerySchema = z.object({
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+});
+
 export const failOrderBodySchema = z.object({ reason: z.string().trim().min(1, "Nhập lý do").max(300) });
 
 /** GET /spending ("Chi tiêu"): a Vietnam month (default: the current one) of the family's purchases. */

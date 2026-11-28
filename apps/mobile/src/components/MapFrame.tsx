@@ -10,6 +10,8 @@ type Props = {
   accessibilityLabel?: string;
   /** Text the page posts (the map picker's pin moves). Web: only messages from this iframe that are coordinates. */
   onMessage?: (data: string) => void;
+  /** Web: which texts from this iframe are accepted instead of coordinates (the shipper map's "pin:<n>" taps). */
+  acceptMessage?: (data: string) => boolean;
 };
 /** postMessage: send text to the page (the map picker moves its pin). */
 export type MapFrameHandle = { postMessage: (data: string) => void };
@@ -19,7 +21,7 @@ export type MapFrameHandle = { postMessage: (data: string) => void };
  * is native-only); messages go both ways with window.postMessage. `interactive` false lets taps fall through to a
  * parent Pressable (the small map in an order).
  */
-const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, style, interactive = true, accessibilityLabel, onMessage }, ref) {
+const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, style, interactive = true, accessibilityLabel, onMessage, acceptMessage }, ref) {
   const webView = useRef<WebView<{}>>(null);
   const iframe = useRef<{ contentWindow: { postMessage: (data: string, origin: string) => void } | null } | null>(null);
   useImperativeHandle(ref, () => ({
@@ -34,11 +36,16 @@ const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, sty
     if (Platform.OS !== "web" || !onMessage) return undefined;
     const target = globalThis as unknown as { addEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => void; removeEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => void };
     const listener = (event: { source: unknown; data: unknown }) => {
-      if (pinFromFrameEvent(event, iframe.current?.contentWindow ?? null)) onMessage(event.data as string);
+      const own = iframe.current?.contentWindow ?? null;
+      if (acceptMessage) {
+        if (own && event.source === own && typeof event.data === "string" && acceptMessage(event.data)) onMessage(event.data);
+        return;
+      }
+      if (pinFromFrameEvent(event, own)) onMessage(event.data as string);
     };
     target.addEventListener("message", listener);
     return () => target.removeEventListener("message", listener);
-  }, [onMessage]);
+  }, [onMessage, acceptMessage]);
 
   if (Platform.OS === "web") {
     return (

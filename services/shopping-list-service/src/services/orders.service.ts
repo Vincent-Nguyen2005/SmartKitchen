@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import axios from "axios";
+import { geocodeAddress, type GeoPoint } from "./geocode.service";
+import { photoTakers, shipperDeliveryPhotoView, shipperMaySeePhoto } from "./delivery-photo-view";
 import { prisma } from "../lib/prisma";
 import { AppError } from "../lib/app-error";
 import { LIST_STATUS } from "../lib/constants";
@@ -21,8 +23,8 @@ import { PromotionsService } from "./promotions.service";
  * Transitions are enforced with conditional updates (status in the WHERE), so races cannot skip a state, and every
  * call is idempotent: repeating the same transition answers the order and re-runs its Kho step.
  */
-const INVENTORY_API_URL = process.env.INVENTORY_API_URL || (process.env.NODE_ENV === "production" ? "http://inventory-service:4003" : "http://localhost:4003");
-const PURCHASE_SYNC_API_KEY = process.env.PURCHASE_SYNC_API_KEY || (process.env.NODE_ENV === "production" ? "" : "dev-only-purchase-sync-key-change-me");
+export const INVENTORY_API_URL = process.env.INVENTORY_API_URL || (process.env.NODE_ENV === "production" ? "http://inventory-service:4003" : "http://localhost:4003");
+export const PURCHASE_SYNC_API_KEY = process.env.PURCHASE_SYNC_API_KEY || (process.env.NODE_ENV === "production" ? "" : "dev-only-purchase-sync-key-change-me");
 const VN_OFFSET_MS = 7 * 3_600_000;
 
 export type OrderStatus = "PENDING" | "SHIPPING" | "DELIVERED" | "CANCELLED" | "FAILED";
@@ -30,6 +32,10 @@ export type DeliveryInput = { address: string; latitude?: number | null; longitu
 export type OrderLineExtras = { id: string; categoryName?: string; shelfLifeDays?: number };
 
 /** Vietnamese mobile / landline numbers: 0xxxxxxxxx or +84xxxxxxxxx (10 digits after the leading 0). */
+/** Checkout geocoding (replaceable in tests). */
+let geocode: (address: string) => Promise<GeoPoint | null> = (address) => geocodeAddress(address);
+export const setGeocoder = (next: ((address: string) => Promise<GeoPoint | null>) | null): void => { geocode = next ?? ((address) => geocodeAddress(address)); };
+
 export const VN_PHONE = /^(?:\+84|84|0)(?:3|5|7|8|9|2\d)\d{8}$/;
 export const normalizePhone = (value: string): string => value.replace(/[\s.-]/g, "");
 
@@ -110,6 +116,8 @@ type ShipperOrderRow = {
   id: string; status: string; purchasedAt: Date; shippingAt: Date | null; deliveredAt: Date | null; failedAt: Date | null; failReason: string | null; shipperId: string | null;
   deliveryAddress: string | null; latitude: number | null; longitude: number | null; receiverName: string | null; receiverPhone: string | null; note: string | null;
   paymentMethod: string; codAmount: number; itemCount: number; items: ShipperLine[];
+  deliveryPhotoAt?: Date | null;
+  deliveryPhotoFile?: string | null;
 };
 /**
  * What a shipper sees: delivery data and a receipt (unit price after discount, original price when discounted, line
@@ -125,6 +133,9 @@ export const shipperOrderView = (order: ShipperOrderRow, origin?: { latitude: nu
   paymentMethod: order.paymentMethod, codAmount: order.codAmount, itemCount: order.itemCount,
   // Receipt: "Khuyến mãi" row before "Tổng tiền cần thu" when the order had a promotion.
   subtotal: order.subtotal ?? order.codAmount, promotionName: order.promotionName ?? null, discountAmount: order.discountAmount ?? 0,
+  // Set per caller by withOwnPhotos: only the owning shipper's own photo (never another shipper's, never customers).
+  hasDeliveryPhoto: false,
+  deliveryPhoto: null as { url: string; takenAt: string | null } | null,
   items: order.items.map((line) => ({
     name: line.name, quantity: line.quantity, unit: line.unit, unitLabel: line.unitLabel,
     unitPrice: line.paidUnitPrice,
@@ -132,6 +143,21 @@ export const shipperOrderView = (order: ShipperOrderRow, origin?: { latitude: nu
     lineTotal: line.lineTotal,
   })),
 });
+/**
+ * The caller's own proof-of-delivery photo on their order views (hasDeliveryPhoto + a shipper-route URL), only when
+ * they took it themselves (delivery-photo-view.ts). Everything else stays without a photo.
+ */
+async function withOwnPhotos<V extends { id: string }>(rows: ShipperOrderRow[], views: V[], shipperId: string): Promise<V[]> {
+  const candidates = rows.filter((row) => row.deliveryPhotoFile && row.shipperId === shipperId);
+  if (candidates.length === 0) return views;
+  const takers = await photoTakers(candidates.map((row) => row.id));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return views.map((view) => {
+    const row = byId.get(view.id);
+    const own = row ? shipperMaySeePhoto({ status: row.status, shipperId: row.shipperId, deliveryPhotoFile: row.deliveryPhotoFile ?? null }, takers.get(row.id) ?? null, shipperId) : false;
+    return own && row ? { ...view, hasDeliveryPhoto: true, deliveryPhoto: shipperDeliveryPhotoView({ id: row.id, deliveryPhotoAt: row.deliveryPhotoAt ?? null }) } : view;
+  });
+}
 const SHIPPER_ITEMS = { items: { orderBy: { createdAt: "asc" as const }, select: { name: true, quantity: true, unit: true, unitLabel: true, paidUnitPrice: true, unitPrice: true, discountPercent: true, lineTotal: true } } };
 export type ShipperScope = "available" | "mine" | "history";
 const HISTORY_DAYS = 30;
@@ -147,6 +173,11 @@ const LINE_SELECT = { id: true, name: true, quantity: true, unit: true, productI
 
 /** Order as the family sees it (lines included). */
 export const ORDER_INCLUDE = { items: { orderBy: { createdAt: "asc" as const }, select: LINE_SELECT } };
+/** What a customer endpoint returns: never the proof-of-delivery photo (admins only). */
+export const customerOrderView = <T extends { deliveryPhotoFile?: unknown; deliveryPhotoAt?: unknown }>(order: T): Omit<T, "deliveryPhotoFile" | "deliveryPhotoAt"> => {
+  const { deliveryPhotoFile: _file, deliveryPhotoAt: _at, ...rest } = order;
+  return rest;
+};
 
 /** What the checkout sheet and Giỏ hàng show (and what "Đặt hàng" re-checks). */
 export const previewView = (result: PromotionResult) => ({
@@ -156,6 +187,40 @@ export const previewView = (result: PromotionResult) => ({
   total: result.total,
   hint: result.hint ? { name: result.hint.name, missing: result.hint.missing, text: result.hint.text } : null,
 });
+
+/** Accept refused while the shipper still has an order being delivered (one active delivery per shipper). */
+export const SHIPPER_BUSY_MESSAGE = "Bạn đang giao một đơn khác";
+
+/** Nearby waiting orders on "Bản đồ": within this distance when the shipper's position is known. */
+export const MAP_NEARBY_KM = 15;
+const MAP_MAX_PENDING = 50;
+type MapRow = { id: string; status: string; shipperId: string | null; deliveryAddress: string | null; latitude: number | null; longitude: number | null; codAmount: number; purchasedAt: Date };
+export type MapPin = { id: string; kind: "mine" | "pending"; deliveryAddress: string | null; latitude: number; longitude: number; codAmount: number; distanceKm: number | null };
+/**
+ * Pins for "Bản đồ" (pure): the caller's SHIPPING orders ("mine", orange) and waiting PENDING orders ("pending", grey;
+ * nearest first within MAP_NEARBY_KM when the position is known, else the oldest; at most MAP_MAX_PENDING). Nothing
+ * else: no other shipper's orders, no finished orders, nothing without a position. Address, COD amount and distance
+ * only (no receiver data).
+ */
+export function mapPins(rows: MapRow[], shipperId: string, origin?: { latitude: number; longitude: number } | null): MapPin[] {
+  const pin = (row: MapRow, kind: MapPin["kind"]): MapPin => ({
+    id: row.id, kind, deliveryAddress: row.deliveryAddress, latitude: row.latitude as number, longitude: row.longitude as number, codAmount: row.codAmount,
+    distanceKm: origin ? Math.round(distanceKm(origin, { latitude: row.latitude as number, longitude: row.longitude as number }) * 10) / 10 : null,
+  });
+  const located = rows.filter((row) => row.latitude !== null && row.longitude !== null);
+  const mine = located.filter((row) => row.status === "SHIPPING" && row.shipperId === shipperId).map((row) => pin(row, "mine"));
+  let pending = located.filter((row) => row.status === "PENDING").map((row) => pin(row, "pending"));
+  if (origin) pending = pending.filter((row) => (row.distanceKm ?? 0) <= MAP_NEARBY_KM).sort((left, right) => (left.distanceKm ?? 0) - (right.distanceKm ?? 0));
+  return [...mine, ...pending.slice(0, MAP_MAX_PENDING)];
+}
+
+/**
+ * My SHIPPING orders that have no position (address typed without a pin and geocoding failed): the map shows them as
+ * a notice ("Đơn đang giao chưa có vị trí trên bản đồ") with the address and "Gọi", never silently missing (pure).
+ */
+export const unlocatedActive = (rows: Array<MapRow & { receiverName?: string | null; receiverPhone?: string | null }>, shipperId: string) =>
+  rows.filter((row) => row.status === "SHIPPING" && row.shipperId === shipperId && (row.latitude === null || row.longitude === null))
+    .map((row) => ({ id: row.id, deliveryAddress: row.deliveryAddress, receiverName: row.receiverName ?? null, receiverPhone: row.receiverPhone ?? null, codAmount: row.codAmount }));
 
 export class OrdersService {
   /** The cart priced like an order (lines + the automatic promotion for this buyer). */
@@ -205,6 +270,11 @@ export class OrdersService {
       throw new AppError(409, "TOTAL_CHANGED", "Tổng tiền đã thay đổi. Kiểm tra lại rồi bấm Đặt hàng.", previewView(result));
     }
     const { subtotal, total } = result;
+    // Typed address without a map pin: look it up (Nominatim, Vietnam); no result → no position, the order still goes.
+    if (delivery.latitude == null || delivery.longitude == null) {
+      const found = await geocode(delivery.address);
+      if (found) delivery = { ...delivery, latitude: found.latitude, longitude: found.longitude };
+    }
     const orderId = randomUUID();
     // Kho first ("Đang giao" rows, idempotent): if it fails nothing else was written and the cart stays.
     await inventory("/deliveries/pending", {
@@ -237,7 +307,7 @@ export class OrdersService {
         if (remaining === 0) await transaction.shoppingList.update({ where: { id: list.id }, data: { status: LIST_STATUS.COMPLETED, activeFamilyId: null } });
         return transaction.purchase.findUniqueOrThrow({ where: { id: orderId }, include: ORDER_INCLUDE });
       });
-      return order;
+      return customerOrderView(order);
     } catch (error) {
       // The order was not saved: take the "Đang giao" rows back out of Kho.
       await inventory(`/deliveries/${orderId}/cancel`, { familyId }).catch(() => undefined);
@@ -259,7 +329,7 @@ export class OrdersService {
     const profiles = await shipperProfiles(withShipper.map((order) => order.shipperId as string));
     const items = rows.map(({ shipperId, ...order }) => {
       const profile = shipperId && withShipper.some((entry) => entry.id === order.id) ? profiles.get(shipperId) : undefined;
-      return { ...order, shipper: profile ? { name: profile.name, phone: profile.phone } : null };
+      return { ...customerOrderView(order), shipper: profile ? { name: profile.name, phone: profile.phone } : null };
     });
     return { items, page, limit, total };
   }
@@ -291,7 +361,7 @@ export class OrdersService {
     const cancelled = await this.orderOf(id, familyId);
     // Only on the change itself (a repeated cancel only re-runs the Kho cleanup).
     if (order.status !== "CANCELLED") await notifyBuyer(cancelled);
-    return cancelled;
+    return customerOrderView(cancelled);
   }
 
   /**
@@ -305,7 +375,7 @@ export class OrdersService {
       : scope === "mine" ? { status: "SHIPPING" as const, shipperId }
         : { shipperId, OR: [{ status: "DELIVERED" as const, deliveredAt: { gte: since } }, { status: "FAILED" as const, failedAt: { gte: since } }] };
     const orders = await prisma.purchase.findMany({ where, orderBy: { purchasedAt: scope === "history" ? "desc" : "asc" }, take: 100, include: SHIPPER_ITEMS });
-    const views = orders.map((order) => shipperOrderView(order, origin));
+    const views = await withOwnPhotos(orders, orders.map((order) => shipperOrderView(order, origin)), shipperId);
     if (scope === "history") return views.sort((left, right) => (right.deliveredAt ?? right.failedAt ?? "").localeCompare(left.deliveredAt ?? left.failedAt ?? ""));
     if (scope === "available" && origin) return views.sort((left, right) => (left.distanceKm ?? Number.POSITIVE_INFINITY) - (right.distanceKm ?? Number.POSITIVE_INFINITY) || left.orderedAt.localeCompare(right.orderedAt));
     return views;
@@ -315,7 +385,31 @@ export class OrdersService {
   static async shipperDetail(id: string, shipperId: string, origin?: { latitude: number; longitude: number } | null) {
     const order = await prisma.purchase.findFirst({ where: { id, buyerUserId: { not: null }, OR: [{ status: "PENDING" }, { shipperId }] }, include: SHIPPER_ITEMS });
     if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
-    return shipperOrderView(order, origin);
+    return (await withOwnPhotos([order], [shipperOrderView(order, origin)], shipperId))[0];
+  }
+
+  /**
+   * "Bản đồ": pins for the caller's SHIPPING orders and nearby waiting (PENDING) orders, with a position only. The
+   * shipper's position (when sent) is used for the distance and the nearby filter only; it is never stored.
+   */
+  static async shipperMap(shipperId: string, origin?: { latitude: number; longitude: number } | null) {
+    const select = { id: true, status: true, shipperId: true, deliveryAddress: true, latitude: true, longitude: true, codAmount: true, purchasedAt: true } as const;
+    // My active delivery is read on its own (with or without a position), so a long list of waiting orders can never
+    // push it out of the result; waiting orders need a position to be pinned.
+    const [mine, pending] = await Promise.all([
+      prisma.purchase.findMany({ where: { buyerUserId: { not: null }, status: "SHIPPING", shipperId }, orderBy: { purchasedAt: "asc" }, select: { ...select, receiverName: true, receiverPhone: true } }),
+      prisma.purchase.findMany({ where: { buyerUserId: { not: null }, status: "PENDING", latitude: { not: null }, longitude: { not: null } }, orderBy: { purchasedAt: "asc" }, take: 300, select }),
+    ]);
+    return { pins: mapPins([...mine, ...pending], shipperId, origin), unlocatedActive: unlocatedActive(mine, shipperId) };
+  }
+
+  /** Hồ sơ for a shipper: their own phone (auth-service) and how many orders they delivered. */
+  static async shipperProfile(shipperId: string) {
+    const [delivered, profiles] = await Promise.all([
+      prisma.purchase.count({ where: { shipperId, status: "DELIVERED" } }),
+      shipperProfiles([shipperId]),
+    ]);
+    return { delivered, phone: profiles.get(shipperId)?.phone ?? null };
   }
 
   /** A disabled shipper's orders being delivered go back to waiting (no shipper), for another shipper to take. */
@@ -331,15 +425,25 @@ export class OrdersService {
     return rows.flatMap((row) => (row.shipperId ? [{ shipperId: row.shipperId, delivered: row._count._all }] : []));
   }
 
-  /** Shipper: take a PENDING order (→ SHIPPING, assigned to the caller). Repeating it is a no-op for the same shipper. */
+  /**
+   * Shipper: take a PENDING order (→ SHIPPING, assigned to the caller). Repeating it is a no-op for the same shipper.
+   * One active delivery per shipper: 409 SHIPPER_BUSY while the caller already has a SHIPPING order (delivered,
+   * failed, admin "Gỡ người giao" or a locked account free the slot). The check and the update run in one transaction
+   * under a per-shipper advisory lock, so two quick accepts by the same shipper cannot both succeed; two shippers on
+   * the same order are decided by the conditional update (status PENDING in the WHERE).
+   */
   static async accept(id: string, shipperId: string) {
     const order = await this.orderOf(id);
-    if (order.status === "SHIPPING" && order.shipperId === shipperId) return this.shipperView(id);
-    const changed = await prisma.purchase.updateMany({ where: { id, status: "PENDING" }, data: { status: "SHIPPING", shipperId, shippingAt: new Date() } });
-    if (changed.count !== 1) throw new AppError(409, "ORDER_NOT_AVAILABLE", "Đơn đã có người nhận.");
+    if (order.status === "SHIPPING" && order.shipperId === shipperId) return this.shipperView(id, shipperId);
+    await prisma.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`shipper:${shipperId}`}))`;
+      if ((await transaction.purchase.count({ where: { shipperId, status: "SHIPPING" } })) > 0) throw new AppError(409, "SHIPPER_BUSY", SHIPPER_BUSY_MESSAGE);
+      const changed = await transaction.purchase.updateMany({ where: { id, status: "PENDING" }, data: { status: "SHIPPING", shipperId, shippingAt: new Date() } });
+      if (changed.count !== 1) throw new AppError(409, "ORDER_NOT_AVAILABLE", "Đơn đã có người nhận.");
+    });
     const view = await this.orderOf(id);
     await notifyBuyer(view);
-    return this.shipperView(id);
+    return this.shipperView(id, shipperId);
   }
 
   /**
@@ -371,7 +475,7 @@ export class OrdersService {
       }
     });
     await notifyBuyer(order);
-    return this.shipperView(id);
+    return this.shipperView(id, shipperId);
   }
 
   /** Shipper who accepted it: could not deliver (→ FAILED, reason); Kho's "Đang giao" rows are removed. */
@@ -384,13 +488,13 @@ export class OrdersService {
     }
     await inventory(`/deliveries/${id}/cancel`, { familyId: order.familyId });
     await notifyBuyer(await this.orderOf(id));
-    return this.shipperView(id);
+    return this.shipperView(id, shipperId);
   }
 
   /** The order as the shipper sees it after an action (same shape as the shipper list / detail). */
-  private static async shipperView(id: string) {
+  private static async shipperView(id: string, shipperId: string) {
     const order = await prisma.purchase.findFirst({ where: { id }, include: SHIPPER_ITEMS });
     if (!order) throw new AppError(404, "ORDER_NOT_FOUND", "Order not found.");
-    return { ...shipperOrderView(order), shipperId: order.shipperId };
+    return { ...(await withOwnPhotos([order], [shipperOrderView(order)], shipperId))[0], shipperId: order.shipperId };
   }
 }

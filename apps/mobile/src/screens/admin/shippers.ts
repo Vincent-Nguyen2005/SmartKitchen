@@ -4,7 +4,7 @@
  */
 import { normalizeVi } from "../../services/localSearch";
 
-export type ShipperAccount = { id: string; name: string | null; phone: string | null; email: string; active: boolean; createdAt: string; deliveredCount: number | null };
+export type ShipperAccount = { id: string; name: string | null; phone: string | null; email: string; active: boolean; createdAt: string; deliveredCount: number | null; avatarUrl?: string | null };
 export type NewShipper = { name: string; phone: string; email: string; password: string };
 
 const VN_PHONE = /^(?:\+84|84|0)(?:3|5|7|8|9|2\d)\d{8}$/;

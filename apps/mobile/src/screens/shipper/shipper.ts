@@ -3,6 +3,7 @@
  */
 import { formatVnd } from "../../services/format";
 import { amountText } from "../shopping-cart/unitDisplay";
+import { photoUploadErrorMessage } from "../inventory/photoUpload";
 
 export type ShipperScope = "available" | "mine" | "history";
 export type ShipperOrderLine = { name: string; quantity: number; unit: string; unitLabel: string | null; unitPrice: number | null; originalUnitPrice: number | null; lineTotal: number | null };
@@ -30,6 +31,10 @@ export type ShipperOrder = {
   discountAmount?: number;
   itemCount: number;
   items: ShipperOrderLine[];
+  /** I took the proof-of-delivery photo for this order (my own orders only). */
+  hasDeliveryPhoto?: boolean;
+  /** My photo (shipper route, AuthImage); null / absent when I have none. Customers never get photos. */
+  deliveryPhoto?: { url: string; takenAt: string | null } | null;
 };
 
 export const SHIPPER_TABS: Array<{ value: ShipperScope; label: string }> = [
@@ -37,6 +42,33 @@ export const SHIPPER_TABS: Array<{ value: ShipperScope; label: string }> = [
   { value: "mine", label: "Đang giao" },
   { value: "history", label: "Lịch sử" },
 ];
+
+/** Top bar (shared TopTab look): the three lists, then "Hồ sơ" (opens the profile sheet, not a list). */
+export type ShipperTopTab = ShipperScope | "profile";
+export const SHIPPER_TOP_TABS: Array<{ key: ShipperTopTab; label: string }> = [...SHIPPER_TABS.map((tab) => ({ key: tab.value as ShipperTopTab, label: tab.label })), { key: "profile", label: "Hồ sơ" }];
+/** A tap on the top bar: a list tab switches the list; "Hồ sơ" opens the sheet and keeps the list where it was. */
+export const topTabPress = (current: ShipperScope, key: ShipperTopTab): { scope: ShipperScope; openProfile: boolean } =>
+  key === "profile" ? { scope: current, openProfile: true } : { scope: key, openProfile: false };
+
+/** Hồ sơ phone field (same rule as auth-service): "+84 901.234.567" → "0901234567"; null when not a VN mobile number. */
+export const normalizeVnPhone = (value: string): string | null => {
+  const compact = value.trim().replace(/[\s.-]/g, "");
+  const local = compact.startsWith("+84") ? `0${compact.slice(3)}` : /^84\d{9}$/.test(compact) ? `0${compact.slice(2)}` : compact;
+  return /^0(?:3|5|7|8|9|2\d)\d{8}$/.test(local) ? local : null;
+};
+/** Inline problem for the phone field; null when it can be saved. */
+export const phoneProblem = (value: string): string | null => {
+  if (!value.trim()) return "Nhập số điện thoại.";
+  return normalizeVnPhone(value) ? null : "Số điện thoại không hợp lệ (ví dụ 0901 234 567).";
+};
+/** Server answer for a phone save → the inline message. */
+export const phoneSaveErrorText = (error: unknown): string => {
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
+  if (status === 409 || code === "PHONE_TAKEN") return "Số điện thoại đã được sử dụng";
+  if (status === 400 || code === "INVALID_PHONE") return "Số điện thoại không hợp lệ (ví dụ 0901 234 567).";
+  if (status === 403) return "Tài khoản này không đổi được số điện thoại.";
+  return "Chưa lưu được số điện thoại. Thử lại nhé.";
+};
 
 /** "Không giao được" reasons; "Khác" needs a typed reason. */
 export const FAIL_REASONS = ["Không liên lạc được", "Sai địa chỉ", "Khách từ chối nhận", "Khác"] as const;
@@ -81,6 +113,12 @@ export const placedText = (iso: string, now: Date = new Date()): string => {
 
 /** tel: link with the digits only. */
 export const telUrl = (phone: string): string => `tel:${phone.replace(/[^\d+]/g, "")}`;
+
+/** "Nhắn tin": the prefilled SMS text. */
+export const SMS_MESSAGE = "Shipper SmartKitchen đang giao đơn hàng của bạn.";
+/** sms: link with the digits only and the prefilled text (iOS reads "&body=", Android "?body="). */
+export const smsUrl = (phone: string, platform: string): string =>
+  `sms:${phone.replace(/[^\d+]/g, "")}${platform === "ios" ? "&" : "?"}body=${encodeURIComponent(SMS_MESSAGE)}`;
 
 /**
  * Links that open the device's map app with directions, in order of preference: the native scheme (Android geo:,
@@ -182,3 +220,162 @@ ${line ? `L.polyline([${line}], { color: '#2F6B5F', weight: 5, opacity: 0.85${ro
 if (bounds.length > 1) map.fitBounds(bounds, { padding: [48, 48] }); else map.setView(bounds[0], 16);
 </script></body></html>`;
 };
+
+// ---------------------------------------------------------------------------------------------------------------
+// Bottom bar, Hồ sơ, proof-of-delivery photo, Bản đồ, Tiền thu.
+
+export type ShipperBarKey = "photo" | "map" | "cash";
+/** Bottom bar (shared CaptureBar): Chụp ảnh · Bản đồ (centre, prominent) · Tiền thu. */
+export const SHIPPER_BAR: ReadonlyArray<{ key: ShipperBarKey; label: string; primary?: boolean }> = [
+  { key: "photo", label: "Chụp ảnh" },
+  { key: "map", label: "Bản đồ", primary: true },
+  { key: "cash", label: "Tiền thu" },
+];
+
+/** The shipper's active delivery (one at a time; the oldest when older data still has several). */
+export const activeOrder = (mine: readonly ShipperOrder[] | undefined): ShipperOrder | null =>
+  mine?.find((order) => order.status === "SHIPPING") ?? null;
+/** "Nhận đơn" is disabled while an order is being delivered (the server refuses it too: 409 SHIPPER_BUSY). */
+export const acceptBlocked = (mine: readonly ShipperOrder[] | undefined): boolean => activeOrder(mine) !== null;
+export const ACCEPT_BLOCKED_TEXT = "Giao xong đơn hiện tại để nhận đơn mới";
+/** 409 on "Nhận đơn": I am already delivering one (SHIPPER_BUSY), or someone else was faster. */
+export const acceptConflictText = (code: string | undefined): string => (code === "SHIPPER_BUSY" ? "Bạn đang giao một đơn khác" : "Đơn đã có người nhận.");
+
+/** "Chụp ảnh" in the bar: straight to the active order's photo sheet; none → a message. */
+export type PhotoTarget = { kind: "none" } | { kind: "one"; order: ShipperOrder };
+export const photoTarget = (orders: readonly ShipperOrder[]): PhotoTarget => {
+  const order = activeOrder(orders);
+  return order ? { kind: "one", order } : { kind: "none" };
+};
+export const NO_SHIPPING_ORDER_TEXT = "Bạn chưa có đơn đang giao để chụp ảnh giao hàng.";
+/** "Chụp ảnh giao hàng" / "Chụp lại ảnh giao hàng" once a photo was taken. */
+export const photoButtonText = (order: Pick<ShipperOrder, "hasDeliveryPhoto">): string => (order.hasDeliveryPhoto ? "Chụp lại ảnh giao hàng" : "Chụp ảnh giao hàng");
+export const PHOTO_SAVED_TEXT = "Đã lưu ảnh giao hàng.";
+/** The photo sheet's order line: "Đơn của Lan · 3 món" (no ids). */
+export const orderNameText = (order: Pick<ShipperOrder, "receiverName" | "itemCount">): string =>
+  `Đơn của ${order.receiverName?.trim() || "người nhận"} · ${itemCountText(order.itemCount)}`;
+/**
+ * Order detail › "Ảnh giao hàng": hidden for orders whose photo cannot change; "photo" (thumbnail with a small camera
+ * button on its corner) or "empty" (only a small camera button next to the title). Same on SHIPPING and DELIVERED.
+ */
+export type PhotoSection = "hidden" | "photo" | "empty";
+export const photoSection = (order: Pick<ShipperOrder, "status" | "deliveryPhoto">): PhotoSection =>
+  !canChangePhoto(order.status) ? "hidden" : order.deliveryPhoto ? "photo" : "empty";
+export const PHOTO_SHEET_TITLE = "Chụp ảnh giao hàng";
+
+/** The photo can be taken or changed while being delivered and any time after delivery (not cancelled / failed). */
+export const canChangePhoto = (status: ShipperOrder["status"]): boolean => status === "SHIPPING" || status === "DELIVERED";
+/** Photo sheet buttons: "Chụp ảnh" / "Chọn ảnh", or "Chụp lại" / "Chọn ảnh khác" once there is a photo. */
+export const photoActionLabels = (hasPhoto: boolean): { camera: string; library: string } =>
+  hasPhoto ? { camera: "Chụp lại", library: "Chọn ảnh khác" } : { camera: "Chụp ảnh", library: "Chọn ảnh" };
+/** Upload failures: the order is no longer mine / being delivered, else the shared photo messages (size, type...). */
+export const deliveryPhotoErrorText = (error: unknown): string => {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 404) return "Không tìm thấy đơn hàng của bạn.";
+  if (status === 409) return "Đơn không còn ở trạng thái đang giao.";
+  if (status === 403) return "Tài khoản người giao hàng đã bị khóa hoặc không có quyền.";
+  return photoUploadErrorMessage(error);
+};
+
+/** "12 đơn đã giao". */
+export const deliveredCountText = (count: number | null): string => (count === null ? "—" : `${count} đơn đã giao`);
+
+// Bản đồ ---------------------------------------------------------------------------------------------------------
+export type MapPin = { id: string; kind: "mine" | "pending"; deliveryAddress: string | null; latitude: number; longitude: number; codAmount: number; distanceKm: number | null };
+/** Pin colours: my active delivery in the theme colour (larger, highlighted), waiting orders grey; my position blue. */
+export const PIN_COLORS = { mine: "#2F6B5F", pending: "#8A8F98", me: "#2F80ED" } as const;
+/** My SHIPPING order that has no position: shown as a notice with the address and "Gọi" (never silently missing). */
+export type UnlocatedOrder = { id: string; deliveryAddress: string | null; receiverName: string | null; receiverPhone: string | null; codAmount: number };
+export const UNLOCATED_ACTIVE_TEXT = "Đơn đang giao chưa có vị trí trên bản đồ";
+/** My active delivery's pin (one at a time; the oldest when older data has several). */
+export const activePin = (pins: readonly MapPin[]): MapPin | null => pins.find((pin) => pin.kind === "mine") ?? null;
+/**
+ * What the map fits on open: my position (when known) and my active delivery; without an active delivery, every pin
+ * and my position. One point: centred on it; none: the default city view.
+ */
+export const mapFitPoints = (pins: readonly MapPin[], me: Point | null): Point[] => {
+  const active = activePin(pins);
+  const points: Point[] = active ? [{ latitude: active.latitude, longitude: active.longitude }] : pins.map((pin) => ({ latitude: pin.latitude, longitude: pin.longitude }));
+  return me ? [...points, me] : points;
+};
+/** "Đến đơn đang giao: 3,2 km · 12 phút" (road route) or the straight-line fallback. */
+export const activeRouteText = (route: Route): string => `Đến đơn đang giao: ${routeSummary(route)}`;
+/** The small card for a tapped pin: address, COD amount, distance; "Nhận đơn" only for waiting orders. */
+export const pinCard = (pin: MapPin): { title: string; cod: string; distance: string | null; canAccept: boolean; badge: string } => ({
+  title: pin.deliveryAddress?.trim() || "Chưa có địa chỉ",
+  cod: codText(pin.codAmount),
+  distance: distanceText(pin.distanceKm),
+  canAccept: pin.kind === "pending",
+  badge: pin.kind === "mine" ? "Đang giao" : "Đơn chờ",
+});
+export const isPinMessage = (data: string): boolean => /^pin:\d{1,4}$/.test(data);
+/** "pin:3" from the map page → 3; null for anything else or out of range. */
+export const pinIndexFrom = (data: string, count: number): number | null => {
+  if (!isPinMessage(data)) return null;
+  const index = Number(data.slice(4));
+  return index < count ? index : null;
+};
+
+/**
+ * Leaflet page: waiting orders (grey), my active delivery (larger, theme colour, with a halo, drawn on top), my blue
+ * dot (only with a position) and the route from me to the active delivery (dashed for the straight-line fallback).
+ * Fitted to mapFitPoints. A tap posts "pin:<index>". Only numbers and fixed colours go into the page (no addresses).
+ */
+export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null, route: Route | null = null): string => {
+  const num = (value: number) => Number(value).toFixed(6);
+  // Waiting pins first, the active one last so it is drawn on top.
+  const order = pins.map((pin, index) => ({ pin, index })).sort((left, right) => Number(left.pin.kind === "mine") - Number(right.pin.kind === "mine"));
+  const markers = order.map(({ pin, index }) => `[${num(pin.latitude)},${num(pin.longitude)},${index},${pin.kind === "mine" ? 1 : 0}]`).join(",");
+  const fit = mapFitPoints(pins, me).map((point) => `[${num(point.latitude)},${num(point.longitude)}]`).join(",");
+  const line = (route?.coordinates ?? []).map(([lat, lng]) => `[${num(lat)},${num(lng)}]`).join(",");
+  const center = me ?? pins[0] ?? { latitude: 10.7769, longitude: 106.7009 };
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script>
+var map = L.map('map', { zoomControl: true }).setView([${num(center.latitude)}, ${num(center.longitude)}], 14);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+function send(text) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text); else if (window.parent) window.parent.postMessage(text, '*'); }
+${line ? `L.polyline([${line}], { color: '${PIN_COLORS.mine}', weight: 5, opacity: 0.85${route?.straight ? ", dashArray: '8 8'" : ""} }).addTo(map);` : ""}
+[${markers}].forEach(function (m) {
+  if (m[3]) L.circleMarker([m[0], m[1]], { radius: 24, stroke: false, fillColor: '${PIN_COLORS.mine}', fillOpacity: 0.18, interactive: false }).addTo(map);
+  var marker = L.circleMarker([m[0], m[1]], m[3]
+    ? { radius: 15, color: '#ffffff', weight: 4, fillColor: '${PIN_COLORS.mine}', fillOpacity: 1 }
+    : { radius: 10, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.pending}', fillOpacity: 1 }).addTo(map);
+  marker.on('click', function () { send('pin:' + m[2]); });
+});
+${me ? `L.circleMarker([${num(me.latitude)}, ${num(me.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.me}', fillOpacity: 1 }).addTo(map);` : ""}
+var fit = [${fit}];
+if (fit.length > 1) map.fitBounds(fit, { padding: [48, 48], maxZoom: 16 }); else if (fit.length === 1) map.setView(fit[0], 16);
+</script></body></html>`;
+};
+
+// Tiền thu -------------------------------------------------------------------------------------------------------
+export type CashPeriod = "today" | "7d" | "month";
+export const CASH_PERIODS: Array<{ value: CashPeriod; label: string }> = [
+  { value: "today", label: "Hôm nay" },
+  { value: "7d", label: "7 ngày" },
+  { value: "month", label: "Tháng này" },
+];
+export type ShipperCash = {
+  period: { kind: CashPeriod; offset: number; firstDay: string; lastDay: string };
+  total: number;
+  orders: number;
+  deliveries: Array<{ id: string; deliveredAt: string; receiverName: string | null; amount: number }>;
+};
+const dayMonth = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+/**
+ * Header of "Tiền thu" (cash collected on delivery and handed over to the company; never called income): "Tiền đã thu
+ * hôm nay" etc. for the current period, else the dates.
+ */
+export const cashTitle = (period: ShipperCash["period"]): string => {
+  if (period.offset === 0) return period.kind === "today" ? "Tiền đã thu hôm nay" : period.kind === "7d" ? "Tiền đã thu 7 ngày qua" : "Tiền đã thu tháng này";
+  if (period.kind === "today") return `Tiền đã thu ngày ${dayMonth(period.firstDay)}`;
+  if (period.kind === "7d") return `Tiền đã thu ${dayMonth(period.firstDay)} – ${dayMonth(period.lastDay)}`;
+  return `Tiền đã thu tháng ${Number(period.firstDay.slice(5, 7))}/${period.firstDay.slice(0, 4)}`;
+};
+/** "29/11/2026" or "24/11 – 30/11/2026" for the ‹ › row. */
+export const cashRangeText = (period: ShipperCash["period"]): string =>
+  period.firstDay === period.lastDay ? `${dayMonth(period.firstDay)}/${period.firstDay.slice(0, 4)}` : `${dayMonth(period.firstDay)} – ${dayMonth(period.lastDay)}/${period.lastDay.slice(0, 4)}`;
+/** › is disabled on the current period (no future periods). */
+export const canGoNext = (offset: number): boolean => offset < 0;
