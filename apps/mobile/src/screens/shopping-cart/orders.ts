@@ -122,3 +122,18 @@ export const addressFromNominatim = (body: unknown): string => {
   if (unique.length > 0) return unique.join(", ");
   return typeof value?.display_name === "string" ? value.display_name.replace(/,\s*(Việt Nam|Vietnam)$/i, "").trim() : "";
 };
+
+/**
+ * Checkout pin vs typed address (pure). A pin (map picker, "Dùng vị trí hiện tại", or the last delivery) belongs to
+ * the address it came with. Editing the address text afterwards clears the pin and shows ADDRESS_CHANGED_HINT, so a
+ * new address is never sent with an old position; "Đặt hàng" without a pin lets the server look the address up.
+ * Picking a pin again fills both.
+ */
+export type CheckoutPin = { point: { latitude: number; longitude: number } | null; pinnedAddress: string | null; addressChanged: boolean };
+export const NO_PIN: CheckoutPin = { point: null, pinnedAddress: null, addressChanged: false };
+export const ADDRESS_CHANGED_HINT = "Địa chỉ đã đổi — chọn lại trên bản đồ hoặc để hệ thống tự tìm vị trí";
+/** A new pin with the address it goes with. */
+export const pinWithAddress = (point: { latitude: number; longitude: number }, address: string): CheckoutPin => ({ point, pinnedAddress: address, addressChanged: false });
+/** The address text changed: a pin for another text is dropped (with the hint); without a pin nothing changes. */
+export const pinAfterTyping = (pin: CheckoutPin, text: string): CheckoutPin =>
+  pin.point && text.trim() !== (pin.pinnedAddress ?? "").trim() ? { point: null, pinnedAddress: null, addressChanged: true } : pin;

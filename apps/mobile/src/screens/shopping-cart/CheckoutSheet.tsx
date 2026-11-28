@@ -6,7 +6,7 @@ import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget }
 import { useSession } from "../../services/session";
 import { formatVnd } from "../../services/format";
 import MapPicker from "./MapPicker";
-import { deliveryProblem } from "./orders";
+import { ADDRESS_CHANGED_HINT, deliveryProblem, NO_PIN, pinAfterTyping, pinWithAddress, type CheckoutPin } from "./orders";
 import { reverseGeocode } from "./geocode";
 import { askToEnableLocation, positionOnce } from "../../services/location";
 import LocationOffBanner from "../../components/LocationOffBanner";
@@ -25,7 +25,6 @@ type Props = {
   onClose: () => void;
   onPlaced: (order: Order) => void;
 };
-type Point = { latitude: number; longitude: number };
 
 /**
  * "Mua" → "Đặt hàng": delivery address (prefilled from the caller's last order, else from the device location asked
@@ -39,7 +38,9 @@ type Point = { latitude: number; longitude: number };
 export default function CheckoutSheet({ visible, familyId, accessToken, lines, itemCount, total, onClose, onPlaced }: Props): React.JSX.Element {
   const { user } = useSession();
   const [address, setAddress] = useState("");
-  const [point, setPoint] = useState<Point | null>(null);
+  // The pin and the address it came with; typing another address drops it (orders.ts pinAfterTyping).
+  const [pin, setPin] = useState<CheckoutPin>(NO_PIN);
+  const point = pin.point;
   const [receiverName, setReceiverName] = useState("");
   const [receiverPhone, setReceiverPhone] = useState("");
   const [note, setNote] = useState("");
@@ -53,6 +54,9 @@ export default function CheckoutSheet({ visible, familyId, accessToken, lines, i
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
   const [changedNotice, setChangedNotice] = useState<string | null>(null);
   const touched = useRef(false);
+  // The address as typed right now (for a pin whose own lookup found no address).
+  const addressRef = useRef("");
+  addressRef.current = address;
 
   const loadPreview = async () => {
     try {
@@ -74,10 +78,12 @@ export default function CheckoutSheet({ visible, familyId, accessToken, lines, i
       setLocationOff(status === "services-off");
       if (status === "denied") { setLocationNote("Chưa được cấp quyền vị trí. Hãy nhập địa chỉ."); return; }
       if (!next) return;
-      setPoint(next);
       const text = await reverseGeocode(next);
-      if (text) setAddress(text);
-      else setLocationNote("Không tìm được địa chỉ cho vị trí này. Hãy nhập hoặc chọn trên bản đồ.");
+      if (text) { setAddress(text); setPin(pinWithAddress(next, text)); }
+      else {
+        setPin(pinWithAddress(next, addressRef.current));
+        setLocationNote("Không tìm được địa chỉ cho vị trí này. Hãy nhập hoặc chọn trên bản đồ.");
+      }
     } catch {
       setLocationNote("Không lấy được vị trí. Hãy nhập địa chỉ.");
     } finally {
@@ -97,14 +103,14 @@ export default function CheckoutSheet({ visible, familyId, accessToken, lines, i
     setReceiverName(user?.fullName?.trim() ?? "");
     setReceiverPhone("");
     setAddress("");
-    setPoint(null);
+    setPin(NO_PIN);
     const last = await shoppingApi.lastDelivery(accessToken, familyId).then((result) => result.delivery).catch(() => null);
     if (touched.current) return;
     if (last?.receiverName) setReceiverName(last.receiverName);
     if (last?.receiverPhone) setReceiverPhone(last.receiverPhone);
     if (last?.address) {
       setAddress(last.address);
-      setPoint(last.latitude !== null && last.longitude !== null ? { latitude: last.latitude, longitude: last.longitude } : null);
+      setPin(last.latitude !== null && last.longitude !== null ? pinWithAddress({ latitude: last.latitude, longitude: last.longitude }, last.address) : NO_PIN);
     } else {
       await locate();
     }
@@ -155,7 +161,7 @@ export default function CheckoutSheet({ visible, familyId, accessToken, lines, i
               <TextInput
                 accessibilityLabel="Địa chỉ giao hàng"
                 value={address}
-                onChangeText={(value) => { touched.current = true; setAddress(value); }}
+                onChangeText={(value) => { touched.current = true; setAddress(value); setPin((current) => pinAfterTyping(current, value)); }}
                 placeholder={locating ? "Đang lấy vị trí…" : "Số nhà, đường, phường, quận, tỉnh"}
                 placeholderTextColor={colors.muted}
                 multiline
@@ -169,6 +175,7 @@ export default function CheckoutSheet({ visible, familyId, accessToken, lines, i
                 <LocationOffBanner onEnable={() => void askToEnableLocation().then((on) => { if (on) void locate(); })} />
               ) : null}
               {locationNote ? <Text style={local.note}>{locationNote}</Text> : null}
+              {pin.addressChanged ? <Text style={local.note} accessibilityLiveRegion="polite">{ADDRESS_CHANGED_HINT}</Text> : null}
             </View>
 
             <View style={local.card}>
@@ -215,7 +222,7 @@ export default function CheckoutSheet({ visible, familyId, accessToken, lines, i
           visible={mapOpen}
           initial={point}
           onClose={() => setMapOpen(false)}
-          onConfirm={(place) => { touched.current = true; setPoint({ latitude: place.latitude, longitude: place.longitude }); if (place.address) setAddress(place.address); setMapOpen(false); }}
+          onConfirm={(place) => { touched.current = true; const text = place.address || addressRef.current; if (place.address) setAddress(place.address); setPin(pinWithAddress({ latitude: place.latitude, longitude: place.longitude }, text)); setMapOpen(false); }}
         />
       </SafeAreaView>
     </Modal>
