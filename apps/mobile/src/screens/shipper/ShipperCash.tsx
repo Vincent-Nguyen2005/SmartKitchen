@@ -68,7 +68,6 @@ export default function ShipperCash({ visible, accessToken, onClose }: Props): R
               <Text style={local.summaryLabel}>{cashTitle(data.period)}</Text>
               <Text style={local.amount}>{formatVnd(data.total)}</Text>
               <View style={local.inline}><AppIcon icon={PackageCheck} size="sm" color={colors.success} /><Text style={local.count}>{deliveredCountText(data.orders)}</Text></View>
-              <Text style={local.hint}>Tiền thu hộ khi giao hàng (COD), nộp lại cho công ty.</Text>
             </View>
           ) : undefined}
           renderItem={({ item }) => (
@@ -129,7 +128,6 @@ const local = StyleSheet.create({
   summaryLabel: { ...textStyles.label, color: colors.muted },
   amount: { ...textStyles.heading, color: colors.primary, fontSize: 32, lineHeight: 40 },
   count: { ...textStyles.label, color: colors.success },
-  hint: { ...textStyles.caption },
   inline: { alignItems: "center", flexDirection: "row", gap: spacing.xs },
   flex: { flex: 1, minWidth: 0 },
   row: { alignItems: "center", backgroundColor: colors.surface, flexDirection: "row", gap: spacing.md, minHeight: 52, paddingHorizontal: spacing.md },

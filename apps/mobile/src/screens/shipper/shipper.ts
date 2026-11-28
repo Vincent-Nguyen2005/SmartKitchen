@@ -230,12 +230,20 @@ export const SHIPPER_BAR: ReadonlyArray<{ key: ShipperBarKey; label: string; pri
   { key: "cash", label: "Tiền thu" },
 ];
 
-/** "Chụp ảnh" in the bar: which SHIPPING order the photo is for (none → a message, several → pick one). */
-export type PhotoTarget = { kind: "none" } | { kind: "one"; order: ShipperOrder } | { kind: "pick"; orders: ShipperOrder[] };
+/** The shipper's active delivery (one at a time; the oldest when older data still has several). */
+export const activeOrder = (mine: readonly ShipperOrder[] | undefined): ShipperOrder | null =>
+  mine?.find((order) => order.status === "SHIPPING") ?? null;
+/** "Nhận đơn" is disabled while an order is being delivered (the server refuses it too: 409 SHIPPER_BUSY). */
+export const acceptBlocked = (mine: readonly ShipperOrder[] | undefined): boolean => activeOrder(mine) !== null;
+export const ACCEPT_BLOCKED_TEXT = "Giao xong đơn hiện tại để nhận đơn mới";
+/** 409 on "Nhận đơn": I am already delivering one (SHIPPER_BUSY), or someone else was faster. */
+export const acceptConflictText = (code: string | undefined): string => (code === "SHIPPER_BUSY" ? "Bạn đang giao một đơn khác" : "Đơn đã có người nhận.");
+
+/** "Chụp ảnh" in the bar: straight to the active order's photo sheet; none → a message. */
+export type PhotoTarget = { kind: "none" } | { kind: "one"; order: ShipperOrder };
 export const photoTarget = (orders: readonly ShipperOrder[]): PhotoTarget => {
-  const shipping = orders.filter((order) => order.status === "SHIPPING");
-  if (shipping.length === 0) return { kind: "none" };
-  return shipping.length === 1 ? { kind: "one", order: shipping[0] } : { kind: "pick", orders: shipping };
+  const order = activeOrder(orders);
+  return order ? { kind: "one", order } : { kind: "none" };
 };
 export const NO_SHIPPING_ORDER_TEXT = "Bạn chưa có đơn đang giao để chụp ảnh giao hàng.";
 /** "Chụp ảnh giao hàng" / "Chụp lại ảnh giao hàng" once a photo was taken. */

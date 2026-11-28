@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => {
       return { count: hit.length };
     }),
     findMany: vi.fn(async ({ where }: { where: Record<string, any> }) => db.orders.filter((row) => match(row, where)).map((order) => ({ ...order, items: db.lines.filter((line) => line.purchaseId === order.id) }))),
-    count: vi.fn(async () => db.orders.length),
+    count: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) => db.orders.filter((row) => !where || match(row, where)).length),
   };
   const shoppingItem = {
     findMany: vi.fn(async ({ where }: { where: Record<string, any> }) => db.lines.filter((line) => match(line, where))),
@@ -40,7 +40,8 @@ const mocks = vi.hoisted(() => {
   const purchaseHistory = { upsert: vi.fn(async (args: unknown) => { db.history.push(args); return args; }) };
   // Running checkout promotions (the service filters by date in the query; tests store only running ones).
   const checkoutPromotion = { findMany: vi.fn(async () => db.promotions) };
-  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn() };
+  // $executeRaw: the per-shipper advisory lock of accept (Postgres serializes it; nothing to do in memory).
+  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn(), $executeRaw: vi.fn(async () => 1) };
   prisma.$transaction.mockImplementation(async (run: (tx: typeof prisma) => Promise<unknown>) => run(prisma));
   return { prisma, axios: { post: vi.fn(), get: vi.fn(async () => ({ data: { items: [] } })) } };
 });
@@ -217,6 +218,79 @@ describe("authorization", () => {
     vi.unstubAllGlobals();
     expect(response.statusCode).toBe(403);
     expect(mocks.prisma.purchase.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("one active delivery per shipper", () => {
+  /** Two orders waiting; the in-memory transaction is serialized like the per-shipper advisory lock in Postgres. */
+  const twoOrders = async () => {
+    const first = await place();
+    const second = await place();
+    let chain = Promise.resolve();
+    mocks.prisma.$transaction.mockImplementation((run: (tx: typeof mocks.prisma) => Promise<unknown>) => {
+      const next = chain.then(() => run(mocks.prisma));
+      chain = next.then(() => undefined, () => undefined);
+      return next;
+    });
+    return { first, second };
+  };
+
+  it("two quick accepts by the same shipper: only one succeeds, the other gets 409 'Bạn đang giao một đơn khác'", async () => {
+    const { first, second } = await twoOrders();
+    const results = await Promise.allSettled([OrdersService.accept(first.id, shipper), OrdersService.accept(second.id, shipper)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const refused = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ statusCode: 409, code: "SHIPPER_BUSY", message: "Bạn đang giao một đơn khác" });
+    expect(db.orders.filter((order) => order.status === "SHIPPING" && order.shipperId === shipper)).toHaveLength(1);
+    // The lock is taken for this shipper inside the accept transaction.
+    expect(mocks.prisma.$executeRaw).toHaveBeenCalled();
+  });
+
+  it("two shippers on the same order: one wins, the other gets 'Đơn đã có người nhận.'", async () => {
+    const { first } = await twoOrders();
+    const results = await Promise.allSettled([OrdersService.accept(first.id, shipper), OrdersService.accept(first.id, otherShipper)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect((results.find((result) => result.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ statusCode: 409, code: "ORDER_NOT_AVAILABLE" });
+  });
+
+  it("the slot is free again after Đã giao, Không giao được, admin 'Gỡ người giao' and a locked account", async () => {
+    const { first, second } = await twoOrders();
+    const busy = () => OrdersService.accept(second.id, shipper);
+    // Đã giao frees it.
+    await OrdersService.accept(first.id, shipper);
+    await expect(busy()).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.deliver(first.id, shipper);
+    await OrdersService.accept(second.id, shipper);
+    // Không giao được frees it.
+    const third = await place();
+    await expect(OrdersService.accept(third.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.fail(second.id, shipper, "Không liên lạc được");
+    await OrdersService.accept(third.id, shipper);
+    // Admin "Gỡ người giao" frees it (the admin detail it returns reads every status time: unset ones are null).
+    const fourth = await place();
+    for (const order of db.orders) for (const key of ["shippingAt", "deliveredAt", "cancelledAt", "failedAt"]) order[key] ??= null;
+    await expect(OrdersService.accept(fourth.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    (mocks.prisma as unknown as { orderAuditLog: unknown }).orderAuditLog = { create: vi.fn(async () => ({})) };
+    const { AdminOrdersService } = await import("./admin-orders.service");
+    await AdminOrdersService.unassign("99999999-9999-4999-8999-999999999999", third.id);
+    expect(db.orders.find((order) => order.id === third.id)).toMatchObject({ status: "PENDING", shipperId: null });
+    await OrdersService.accept(fourth.id, shipper);
+    // A locked account's delivery goes back to waiting: the slot is free when it is unlocked.
+    expect(await OrdersService.releaseShipper(shipper)).toBe(1);
+    await OrdersService.accept(third.id, shipper);
+    expect(db.orders.filter((order) => order.status === "SHIPPING" && order.shipperId === shipper).map((order) => order.id)).toEqual([third.id]);
+  });
+
+  it("older data with two SHIPPING orders for one shipper: kept as they are, new accepts blocked until both are finished", async () => {
+    const { first, second } = await twoOrders();
+    const third = await place();
+    Object.assign(db.orders.find((order) => order.id === first.id) as Record<string, unknown>, { status: "SHIPPING", shipperId: shipper });
+    Object.assign(db.orders.find((order) => order.id === second.id) as Record<string, unknown>, { status: "SHIPPING", shipperId: shipper });
+    await expect(OrdersService.accept(third.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.deliver(first.id, shipper);
+    await expect(OrdersService.accept(third.id, shipper)).rejects.toMatchObject({ code: "SHIPPER_BUSY" });
+    await OrdersService.deliver(second.id, shipper);
+    await OrdersService.accept(third.id, shipper);
   });
 });
 

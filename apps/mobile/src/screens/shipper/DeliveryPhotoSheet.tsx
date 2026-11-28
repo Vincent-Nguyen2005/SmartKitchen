@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { Camera, ImagePlus, Lock, MapPin } from "lucide-react-native";
+import { Camera, ImagePlus, MapPin } from "lucide-react-native";
 import { AppIcon, colors, radius, spacing, textStyles, touchTarget } from "../../theme";
 import { CAMERA_PERMISSION_TEXT, pickDeliveryPhoto } from "../inventory/inventoryPhoto";
 import { deliveryPhotoErrorText, photoButtonText, shortAddress, type ShipperOrder } from "./shipper";
@@ -54,10 +54,6 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
               <AppIcon icon={MapPin} size="sm" color={colors.primary} />
               <Text style={local.address} numberOfLines={2}>{shortAddress(order.deliveryAddress)}</Text>
             </View>
-            <View style={local.hint}>
-              <AppIcon icon={Lock} size="sm" color={colors.muted} />
-              <Text style={local.hintText}>Chỉ quản trị viên xem được ảnh này. Không bắt buộc: vẫn có thể bấm “Đã giao” khi không có ảnh.</Text>
-            </View>
             {busy ? (
               <View style={local.busy}><ActivityIndicator color={colors.primary} /><Text style={local.hintText}>Đang tải ảnh lên…</Text></View>
             ) : (
@@ -87,7 +83,6 @@ const local = StyleSheet.create({
   title: { ...textStyles.subheading },
   row: { alignItems: "center", flexDirection: "row", gap: spacing.sm },
   address: { ...textStyles.label, flex: 1 },
-  hint: { alignItems: "flex-start", backgroundColor: colors.background, borderRadius: radius.sm, flexDirection: "row", gap: spacing.sm, padding: spacing.md },
   hintText: { ...textStyles.caption, flex: 1 },
   busy: { alignItems: "center", flexDirection: "row", gap: spacing.md, justifyContent: "center", minHeight: 48 },
   actions: { flexDirection: "row", gap: spacing.sm },

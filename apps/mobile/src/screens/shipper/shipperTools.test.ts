@@ -4,8 +4,9 @@ import test from "node:test";
 import {
   canGoNext, CASH_PERIODS, cashRangeText, cashTitle, deliveredCountText, deliveryPhotoErrorText, isPinMessage, NO_SHIPPING_ORDER_TEXT, photoButtonText,
   photoTarget, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, SHIPPER_BAR, SMS_MESSAGE, smsUrl, telUrl, type MapPin, type ShipperOrder,
-  SHIPPER_TOP_TABS, topTabPress, normalizeVnPhone, phoneProblem, phoneSaveErrorText,
+  SHIPPER_TOP_TABS, topTabPress, normalizeVnPhone, phoneProblem, phoneSaveErrorText, acceptBlocked, activeOrder, ACCEPT_BLOCKED_TEXT,
 } from "./shipper";
+import { acceptConflictText } from "./shipper";
 import { PHOTO_TOO_LARGE_MESSAGE } from "../inventory/photoUpload";
 
 const order = (id: string, status: ShipperOrder["status"], extra: Partial<ShipperOrder> = {}): ShipperOrder => ({
@@ -20,13 +21,13 @@ test("bottom bar: Chụp ảnh · Bản đồ (centre, prominent) · Tiền thu,
   assert.deepEqual(SHIPPER_BAR.map((action) => action.key), ["photo", "map", "cash"]);
 });
 
-test("Chụp ảnh in the bar: no SHIPPING order → a message; one → that order; several → pick one", () => {
+test("Chụp ảnh in the bar: straight to the active order's photo sheet (no picker); none → the message", () => {
   assert.deepEqual(photoTarget([order("a", "PENDING"), order("b", "DELIVERED")]), { kind: "none" });
   assert.match(NO_SHIPPING_ORDER_TEXT, /chưa có đơn đang giao/);
   const one = photoTarget([order("a", "SHIPPING"), order("b", "PENDING")]);
   assert.equal(one.kind === "one" && one.order.id, "a");
-  const several = photoTarget([order("a", "SHIPPING"), order("b", "SHIPPING")]);
-  assert.deepEqual(several.kind === "pick" && several.orders.map((entry) => entry.id), ["a", "b"]);
+  // Older data with two active orders: the oldest one (the list is oldest first), never a picker.
+  assert.deepEqual(photoTarget([order("a", "SHIPPING"), order("b", "SHIPPING")]), { kind: "one", order: order("a", "SHIPPING") });
   assert.equal(photoButtonText({ hasDeliveryPhoto: false }), "Chụp ảnh giao hàng");
   assert.equal(photoButtonText({ hasDeliveryPhoto: true }), "Chụp lại ảnh giao hàng");
 });
@@ -109,4 +110,16 @@ test("Hồ sơ phone: Vietnamese mobile numbers normalized to 0xxxxxxxxx; inline
   assert.equal(phoneSaveErrorText({ status: 409, code: "PHONE_TAKEN" }), "Số điện thoại đã được sử dụng");
   assert.match(phoneSaveErrorText({ status: 400, code: "INVALID_PHONE" }), /không hợp lệ/);
   assert.match(phoneSaveErrorText({ status: 0 }), /Chưa lưu được/);
+});
+
+test("one active delivery: Nhận đơn disabled (with the short line) while an order is being delivered", () => {
+  assert.equal(acceptBlocked(undefined), false);
+  assert.equal(acceptBlocked([]), false);
+  assert.equal(acceptBlocked([order("a", "DELIVERED")]), false);
+  assert.equal(acceptBlocked([order("a", "SHIPPING")]), true);
+  assert.equal(activeOrder([order("a", "SHIPPING"), order("b", "SHIPPING")])?.id, "a");
+  assert.equal(ACCEPT_BLOCKED_TEXT, "Giao xong đơn hiện tại để nhận đơn mới");
+  // The server's refusal reads the same way; someone else taking the order keeps its own text.
+  assert.equal(acceptConflictText("SHIPPER_BUSY"), "Bạn đang giao một đơn khác");
+  assert.equal(acceptConflictText("ORDER_NOT_AVAILABLE"), "Đơn đã có người nhận.");
 });

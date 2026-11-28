@@ -165,6 +165,9 @@ export const previewView = (result: PromotionResult) => ({
   hint: result.hint ? { name: result.hint.name, missing: result.hint.missing, text: result.hint.text } : null,
 });
 
+/** Accept refused while the shipper still has an order being delivered (one active delivery per shipper). */
+export const SHIPPER_BUSY_MESSAGE = "Bạn đang giao một đơn khác";
+
 /** Nearby waiting orders on "Bản đồ": within this distance when the shipper's position is known. */
 export const MAP_NEARBY_KM = 15;
 const MAP_MAX_PENDING = 50;
@@ -384,12 +387,22 @@ export class OrdersService {
     return rows.flatMap((row) => (row.shipperId ? [{ shipperId: row.shipperId, delivered: row._count._all }] : []));
   }
 
-  /** Shipper: take a PENDING order (→ SHIPPING, assigned to the caller). Repeating it is a no-op for the same shipper. */
+  /**
+   * Shipper: take a PENDING order (→ SHIPPING, assigned to the caller). Repeating it is a no-op for the same shipper.
+   * One active delivery per shipper: 409 SHIPPER_BUSY while the caller already has a SHIPPING order (delivered,
+   * failed, admin "Gỡ người giao" or a locked account free the slot). The check and the update run in one transaction
+   * under a per-shipper advisory lock, so two quick accepts by the same shipper cannot both succeed; two shippers on
+   * the same order are decided by the conditional update (status PENDING in the WHERE).
+   */
   static async accept(id: string, shipperId: string) {
     const order = await this.orderOf(id);
     if (order.status === "SHIPPING" && order.shipperId === shipperId) return this.shipperView(id);
-    const changed = await prisma.purchase.updateMany({ where: { id, status: "PENDING" }, data: { status: "SHIPPING", shipperId, shippingAt: new Date() } });
-    if (changed.count !== 1) throw new AppError(409, "ORDER_NOT_AVAILABLE", "Đơn đã có người nhận.");
+    await prisma.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`shipper:${shipperId}`}))`;
+      if ((await transaction.purchase.count({ where: { shipperId, status: "SHIPPING" } })) > 0) throw new AppError(409, "SHIPPER_BUSY", SHIPPER_BUSY_MESSAGE);
+      const changed = await transaction.purchase.updateMany({ where: { id, status: "PENDING" }, data: { status: "SHIPPING", shipperId, shippingAt: new Date() } });
+      if (changed.count !== 1) throw new AppError(409, "ORDER_NOT_AVAILABLE", "Đơn đã có người nhận.");
+    });
     const view = await this.orderOf(id);
     await notifyBuyer(view);
     return this.shipperView(id);

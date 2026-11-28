@@ -7,7 +7,7 @@ import MapFrame from "../../components/MapFrame";
 import LocationOffBanner from "../../components/LocationOffBanner";
 import { askToEnableLocation, positionOnce } from "../../services/location";
 import { LOCATION_DENIED_TEXT } from "../../services/locationState";
-import { isPinMessage, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, type MapPin as Pin, type Point } from "./shipper";
+import { ACCEPT_BLOCKED_TEXT, isPinMessage, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, type MapPin as Pin, type Point } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
 
 type Props = {
@@ -18,6 +18,8 @@ type Props = {
   onOpenOrder: (orderId: string) => void;
   /** After "Nhận đơn" here: the lists refresh. */
   onAccepted: () => void;
+  /** The shipper is delivering an order: waiting pins still show, "Nhận đơn" is disabled. */
+  acceptBlocked?: boolean;
 };
 
 /**
@@ -26,7 +28,7 @@ type Props = {
  * device location off → our banner, never a system dialog by itself; one position on open and on "Vị trí của tôi";
  * no tracking. The position is only sent for distances and never stored; admins never see it.
  */
-export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder, onAccepted }: Props): React.JSX.Element {
+export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder, onAccepted, acceptBlocked = false }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [me, setMe] = useState<Point | null>(null);
   const [pins, setPins] = useState<Pin[] | null>(null);
@@ -112,10 +114,11 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
               </View>
               <View style={local.inline}><AppIcon icon={MapPin} size="sm" color={colors.primary} /><Text style={local.address} numberOfLines={2}>{card.title}</Text></View>
               <View style={local.inline}><AppIcon icon={Banknote} size="sm" color={colors.text} /><Text style={local.cod}>{card.cod}</Text></View>
+              {card.canAccept && acceptBlocked ? <Text style={local.note}>{ACCEPT_BLOCKED_TEXT}</Text> : null}
               <View style={local.actions}>
                 <Pressable accessibilityRole="button" onPress={() => onOpenOrder(pin.id)} style={local.secondary}><Text style={local.secondaryText}>Mở đơn</Text></Pressable>
                 {card.canAccept ? (
-                  <Pressable accessibilityRole="button" disabled={accepting} onPress={() => void accept(pin)} style={[local.primary, accepting && local.disabled]}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ disabled: accepting || acceptBlocked }} disabled={accepting || acceptBlocked} onPress={() => void accept(pin)} style={[local.primary, (accepting || acceptBlocked) && local.disabled]}>
                     {accepting ? <ActivityIndicator color={colors.primaryText} /> : <Text style={local.primaryText}>Nhận đơn</Text>}
                   </Pressable>
                 ) : null}

@@ -4,7 +4,7 @@ import { createGatewayClient, GatewayApiError } from "../notifications/gatewayAp
 import { ApiError, gatewayFetch } from "../../services/api";
 import { appendPhoto } from "../inventory/photoUpload";
 import type { UploadPhoto } from "../inventory/inventoryApi";
-import type { CashPeriod, MapPin, ShipperCash, ShipperOrder, ShipperScope } from "./shipper";
+import { acceptConflictText, type CashPeriod, type MapPin, type ShipperCash, type ShipperOrder, type ShipperScope } from "./shipper";
 
 /** shopping-list-service shipper API (SHIPPER role + active account; the server checks both). */
 type Origin = { latitude: number; longitude: number } | null;
@@ -41,7 +41,7 @@ export const shipperApi = (accessToken: string | null) => {
 /** Vietnamese message for a shipper action error. */
 export const shipperErrorText = (error: unknown, action: "accept" | "deliver" | "fail" | "load"): string => {
   if (error instanceof GatewayApiError) {
-    if (error.status === 409 && action === "accept") return "Đơn đã có người nhận.";
+    if (error.status === 409 && action === "accept") return acceptConflictText(error.code);
     if (error.status === 409) return "Đơn đã thay đổi trạng thái. Kéo xuống để tải lại.";
     if (error.status === 403) return "Tài khoản người giao hàng đã bị khóa hoặc không có quyền.";
     if (error.status === 404) return "Không tìm thấy đơn hàng.";

@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, FlatList, Linking, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Archive, Banknote, Camera, CircleUserRound, Clock3, History, Inbox, Map as MapIcon, MapPin, Navigation, PackageCheck, Phone, RefreshCw, Truck, Wallet } from "lucide-react-native";
 import { AppIcon, colors, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
@@ -12,7 +12,7 @@ import ShipperCash from "./ShipperCash";
 import ShipperProfileSheet from "./ShipperProfileSheet";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
 import {
-  codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
+  ACCEPT_BLOCKED_TEXT, acceptBlocked, codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
   type ShipperBarKey, type ShipperOrder, type ShipperScope, type ShipperTopTab,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -45,7 +45,6 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   const [mapOpen, setMapOpen] = useState(false);
   const [cashOpen, setCashOpen] = useState(false);
   const [photoOrder, setPhotoOrder] = useState<ShipperOrder | null>(null);
-  const [pickOrders, setPickOrders] = useState<ShipperOrder[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const listRef = useRef<FlatList<ShipperOrder>>(null);
   const requestId = useRef(0);
@@ -73,6 +72,9 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   }, [api, origin]);
 
   useEffect(() => { void load(scope); listRef.current?.scrollToOffset({ offset: 0, animated: false }); }, [scope, load]);
+  // My active delivery decides whether "Nhận đơn" is enabled anywhere (Đơn chờ, detail, map): loaded on open too.
+  useEffect(() => { if (scope !== "mine") void load("mine", "silent"); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  const blocked = acceptBlocked(lists.mine);
 
   // "Đơn chờ": every 30 s while shown and the app is in the foreground.
   useEffect(() => {
@@ -82,7 +84,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
     return () => { clearInterval(timer); subscription.remove(); };
   }, [scope, openedId, load]);
 
-  /** Bottom bar. Chụp ảnh: for my only SHIPPING order, or pick one when there are several. */
+  /** Bottom bar. Chụp ảnh: straight to my active order's photo sheet (one active delivery at a time). */
   const onBar = async (key: ShipperBarKey) => {
     setNotice(null);
     if (key === "map") { setMapOpen(true); return; }
@@ -96,8 +98,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
     }
     const target = photoTarget(mine ?? []);
     if (target.kind === "none") setNotice(NO_SHIPPING_ORDER_TEXT);
-    else if (target.kind === "one") setPhotoOrder(target.order);
-    else setPickOrders(target.orders);
+    else setPhotoOrder(target.order);
   };
 
   const orders = lists[scope];
@@ -130,7 +131,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         ref={listRef}
         data={orders ?? []}
         keyExtractor={(order) => order.id}
-        renderItem={({ item }) => <OrderCard order={item} scope={scope} onOpen={open} />}
+        renderItem={({ item }) => <OrderCard order={item} scope={scope} onOpen={open} acceptBlocked={blocked} />}
         contentContainerStyle={local.content}
         ItemSeparatorComponent={Gap}
         ListHeaderComponent={error && orders ? <Text style={local.inlineError} accessibilityRole="alert">{error}</Text> : notice ? <Text style={local.notice} accessibilityRole="alert">{notice}</Text> : undefined}
@@ -147,9 +148,11 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         origin={origin}
         accessToken={accessToken}
         onClose={() => setOpenedId(null)}
+        acceptBlocked={blocked}
         onChanged={(next) => {
-          // The order moved between tabs: refresh what the shipper sees now and where it went.
+          // The order moved between tabs: refresh what the shipper sees now and where it went (and my active order).
           void load(scope, "silent");
+          if (scope !== "mine") void load("mine", "silent");
           if (next) setScope(next);
         }}
       />
@@ -161,9 +164,9 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         // Close the map first: one full-screen modal at a time.
         onOpenOrder={(id) => { setMapOpen(false); setTimeout(() => setOpenedId(id), 350); }}
         onAccepted={() => { void load("available", "silent"); void load("mine", "silent"); }}
+        acceptBlocked={blocked}
       />
       <ShipperCash visible={cashOpen} accessToken={accessToken} onClose={() => setCashOpen(false)} />
-      <PickOrderSheet orders={pickOrders} onClose={() => setPickOrders(null)} onPick={(order) => { setPickOrders(null); setTimeout(() => setPhotoOrder(order), 250); }} />
       <DeliveryPhotoSheet
         order={photoOrder}
         accessToken={accessToken}
@@ -180,7 +183,7 @@ const SCOPE_EMPTY: Record<ShipperScope, { icon: LucideIcon; text: string }> = {
   history: { icon: Archive, text: "Chưa có đơn trong 30 ngày qua" },
 };
 
-const OrderCard = memo(function OrderCard({ order, scope, onOpen }: { order: ShipperOrder; scope: ShipperScope; onOpen: (order: ShipperOrder) => void }): React.JSX.Element {
+const OrderCard = memo(function OrderCard({ order, scope, onOpen, acceptBlocked: blocked }: { order: ShipperOrder; scope: ShipperScope; onOpen: (order: ShipperOrder) => void; acceptBlocked: boolean }): React.JSX.Element {
   const distance = distanceText(order.distanceKm);
   const finished = order.status === "DELIVERED" || order.status === "FAILED";
   return (
@@ -208,6 +211,7 @@ const OrderCard = memo(function OrderCard({ order, scope, onOpen }: { order: Shi
           <View style={local.cod}><AppIcon icon={Banknote} size="sm" color={colors.text} /><Text style={local.codText}>{codText(order.codAmount)}</Text></View>
         )}
       </View>
+      {order.status === "PENDING" && blocked ? <Text style={local.blockedLine}>{ACCEPT_BLOCKED_TEXT}</Text> : null}
       {order.status === "SHIPPING" && order.receiverPhone ? (
         // One tap: a normal phone call (tel:), no in-app calling.
         <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void Linking.openURL(telUrl(order.receiverPhone as string))}
@@ -221,30 +225,6 @@ const OrderCard = memo(function OrderCard({ order, scope, onOpen }: { order: Shi
 });
 
 const Gap = (): React.JSX.Element => <View style={{ height: spacing.md }} />;
-
-/** "Chụp ảnh" with several SHIPPING orders: which one the photo is for. */
-function PickOrderSheet({ orders, onClose, onPick }: { orders: ShipperOrder[] | null; onClose: () => void; onPick: (order: ShipperOrder) => void }): React.JSX.Element {
-  return (
-    <Modal transparent animationType="fade" visible={orders !== null} onRequestClose={onClose}>
-      <View style={local.sheetBackdrop}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={onClose} style={StyleSheet.absoluteFill} />
-        <View style={local.sheet} accessibilityViewIsModal>
-          <Text style={local.sheetTitle} accessibilityRole="header">Chụp ảnh giao hàng cho đơn nào?</Text>
-          {(orders ?? []).map((order) => (
-            <Pressable key={order.id} accessibilityRole="button" accessibilityLabel={`${shortAddress(order.deliveryAddress)}, ${codText(order.codAmount)}`} onPress={() => onPick(order)} style={({ pressed }) => [local.pickRow, pressed && local.pressed]}>
-              <AppIcon icon={MapPin} size="sm" color={colors.primary} />
-              <View style={local.headerText}>
-                <Text style={local.address} numberOfLines={2}>{shortAddress(order.deliveryAddress)}</Text>
-                <Text style={local.meta}>{order.receiverName ?? "Người nhận"} · {codText(order.codAmount)}{order.hasDeliveryPhoto ? " · đã có ảnh" : ""}</Text>
-              </View>
-            </Pressable>
-          ))}
-          <Pressable accessibilityRole="button" onPress={onClose} style={local.sheetCancel}><Text style={local.sheetCancelText}>Hủy</Text></Pressable>
-        </View>
-      </View>
-    </Modal>
-  );
-}
 
 function StateView({ icon, text, action, onAction }: { icon: LucideIcon; text: string; action?: string; onAction?: () => void }): React.JSX.Element {
   return (
@@ -304,13 +284,8 @@ const local = StyleSheet.create({
   chipText: { ...textStyles.caption, fontWeight: "700" },
   cardCall: { alignItems: "center", alignSelf: "flex-start", backgroundColor: colors.success, borderRadius: radius.pill, flexDirection: "row", gap: spacing.xs, marginTop: spacing.md, minHeight: touchTarget, paddingHorizontal: spacing.lg },
   cardCallText: { ...textStyles.labelSmall, color: colors.primaryText },
+  blockedLine: { ...textStyles.caption, color: colors.muted, marginTop: spacing.sm },
   notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, marginBottom: spacing.md, padding: spacing.md },
-  sheetBackdrop: { backgroundColor: colors.overlay, flex: 1, justifyContent: "flex-end" },
-  sheet: { alignSelf: "center", backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, gap: spacing.sm, maxWidth: 720, padding: spacing.lg, width: "100%" },
-  sheetTitle: { ...textStyles.subheading, marginBottom: spacing.xs },
-  pickRow: { alignItems: "center", borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, flexDirection: "row", gap: spacing.sm, minHeight: 56, padding: spacing.md },
-  sheetCancel: { alignItems: "center", justifyContent: "center", minHeight: touchTarget },
-  sheetCancelText: { ...textStyles.labelSmall, color: colors.muted },
   inlineError: { ...textStyles.bodySmall, backgroundColor: colors.dangerSoft, borderRadius: radius.sm, color: colors.danger, marginBottom: spacing.md, padding: spacing.md },
   state: { alignItems: "center", gap: spacing.md, paddingVertical: spacing.xl * 2 },
   stateIcon: { alignItems: "center", backgroundColor: colors.primarySoft, borderRadius: radius.pill, height: 56, justifyContent: "center", width: 56 },

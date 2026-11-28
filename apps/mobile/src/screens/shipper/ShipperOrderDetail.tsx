@@ -10,7 +10,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoButtonText, placedText, smsUrl, telUrl,
+  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoButtonText, placedText, smsUrl, telUrl,
   type FailReason, type ShipperOrder, type ShipperScope,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -22,6 +22,8 @@ type Props = {
   onClose: () => void;
   /** After an action: the tab the order moved to (undefined: just refresh). */
   onChanged: (movedTo?: ShipperScope) => void;
+  /** The shipper is delivering another order: "Nhận đơn" is disabled (one active delivery at a time). */
+  acceptBlocked?: boolean;
 };
 
 /**
@@ -29,7 +31,7 @@ type Props = {
  * (quantity, unit price after discount with the original struck through, line total) and "Tổng tiền cần thu" = COD.
  * Actions: "Nhận đơn" (waiting), "Đã giao" with a confirm, "Không giao được" with a reason (mine, being delivered).
  */
-export default function ShipperOrderDetail({ orderId, origin, accessToken, onClose, onChanged }: Props): React.JSX.Element {
+export default function ShipperOrderDetail({ orderId, origin, accessToken, onClose, onChanged, acceptBlocked = false }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [order, setOrder] = useState<ShipperOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -215,9 +217,12 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
             {order.status === "PENDING" || order.status === "SHIPPING" ? (
               <View style={local.footer}>
                 {order.status === "PENDING" ? (
-                  <Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(() => api.accept(order.id), "accept", "mine")} style={[local.primary, busy && local.disabled]}>
-                    {busy ? <ActivityIndicator color={colors.primaryText} /> : <Text style={local.primaryText}>Nhận đơn</Text>}
-                  </Pressable>
+                  <>
+                    {acceptBlocked ? <Text style={local.blocked}>{ACCEPT_BLOCKED_TEXT}</Text> : null}
+                    <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy || acceptBlocked }} disabled={busy || acceptBlocked} onPress={() => void run(() => api.accept(order.id), "accept", "mine")} style={[local.primary, (busy || acceptBlocked) && local.disabled]}>
+                      {busy ? <ActivityIndicator color={colors.primaryText} /> : <Text style={local.primaryText}>Nhận đơn</Text>}
+                    </Pressable>
+                  </>
                 ) : (
                   <View style={local.actions}>
                     <Pressable accessibilityRole="button" disabled={busy} onPress={() => setFailOpen(true)} style={[local.danger, busy && local.disabled]}>
@@ -323,6 +328,7 @@ const local = StyleSheet.create({
   dangerText: { ...textStyles.label, color: colors.danger },
   dangerFill: { alignItems: "center", backgroundColor: colors.danger, borderRadius: radius.sm, flex: 1, justifyContent: "center", minHeight: touchTarget },
   disabled: { opacity: 0.5 },
+  blocked: { ...textStyles.bodySmall, color: colors.muted, marginBottom: spacing.sm, textAlign: "center" },
   sheetBackdrop: { backgroundColor: colors.overlay, bottom: 0, justifyContent: "flex-end", left: 0, position: "absolute", right: 0, top: 0 },
   sheet: { alignSelf: "center", backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, gap: spacing.sm, maxWidth: 720, padding: spacing.lg, width: "100%" },
   reason: { alignItems: "center", flexDirection: "row", gap: spacing.md, minHeight: touchTarget },
