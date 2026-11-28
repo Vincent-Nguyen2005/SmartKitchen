@@ -4,7 +4,7 @@ import { Camera, ImageOff, ImagePlus, MapPin, X } from "lucide-react-native";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
 import AuthImage from "../../components/AuthImage";
 import { CAMERA_PERMISSION_TEXT, pickDeliveryPhoto } from "../inventory/inventoryPhoto";
-import { deliveryPhotoErrorText, photoActionLabels, photoButtonText, placedText, shortAddress, type ShipperOrder } from "./shipper";
+import { deliveryPhotoErrorText, orderNameText, photoActionLabels, PHOTO_SHEET_TITLE, placedText, shortAddress, type ShipperOrder } from "./shipper";
 import { shipperApi } from "./shipperApi";
 
 type Props = {
@@ -54,7 +54,12 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
         <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => { if (!busy) onClose(); }} style={StyleSheet.absoluteFill} />
         {order ? (
           <View style={local.sheet} accessibilityViewIsModal>
-            <Text style={local.title} accessibilityRole="header">{photoButtonText(order)}</Text>
+            {/* ✕ top-left; tapping outside and Android back close it too. */}
+            <View style={local.header}>
+              <IconButton icon={X} accessibilityLabel="Đóng" disabled={busy} onPress={onClose} />
+              <Text style={local.title} accessibilityRole="header">{PHOTO_SHEET_TITLE}</Text>
+            </View>
+            <Text style={local.orderName} numberOfLines={1}>{orderNameText(order)}</Text>
             <View style={local.row}>
               <AppIcon icon={MapPin} size="sm" color={colors.primary} />
               <Text style={local.address} numberOfLines={2}>{shortAddress(order.deliveryAddress)}</Text>
@@ -82,7 +87,6 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
               </View>
             )}
             {error ? <Text style={local.error} accessibilityRole="alert">{error}</Text> : null}
-            <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={local.cancel}><Text style={local.cancelText}>Đóng</Text></Pressable>
           </View>
         ) : null}
       </View>
@@ -101,7 +105,9 @@ export default function DeliveryPhotoSheet({ order, accessToken, onClose, onSave
 const local = StyleSheet.create({
   backdrop: { backgroundColor: colors.overlay, flex: 1, justifyContent: "flex-end" },
   sheet: { alignSelf: "center", backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, gap: spacing.md, maxWidth: 720, padding: spacing.lg, width: "100%" },
-  title: { ...textStyles.subheading },
+  header: { alignItems: "center", flexDirection: "row", gap: spacing.xs, marginLeft: -spacing.sm, marginTop: -spacing.sm },
+  title: { ...textStyles.subheading, flex: 1 },
+  orderName: { ...textStyles.label },
   row: { alignItems: "center", flexDirection: "row", gap: spacing.sm },
   address: { ...textStyles.label, flex: 1 },
   hintText: { ...textStyles.caption, flex: 1 },
@@ -120,6 +126,4 @@ const local = StyleSheet.create({
   secondary: { alignItems: "center", borderColor: colors.primary, borderRadius: radius.sm, borderWidth: 1, flex: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: 48 },
   secondaryText: { ...textStyles.label, color: colors.primary },
   error: { ...textStyles.bodySmall, backgroundColor: colors.dangerSoft, borderRadius: radius.sm, color: colors.danger, padding: spacing.md },
-  cancel: { alignItems: "center", justifyContent: "center", minHeight: touchTarget },
-  cancelText: { ...textStyles.labelSmall, color: colors.muted },
 });

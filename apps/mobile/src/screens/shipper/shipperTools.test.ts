@@ -6,7 +6,7 @@ import {
   photoTarget, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, SHIPPER_BAR, SMS_MESSAGE, smsUrl, telUrl, type MapPin, type ShipperOrder,
   SHIPPER_TOP_TABS, topTabPress, normalizeVnPhone, phoneProblem, phoneSaveErrorText, acceptBlocked, activeOrder, ACCEPT_BLOCKED_TEXT,
 } from "./shipper";
-import { acceptConflictText, canChangePhoto, photoActionLabels, activePin, activeRouteText, mapFitPoints, straightRoute, routeSummary, UNLOCATED_ACTIVE_TEXT } from "./shipper";
+import { acceptConflictText, canChangePhoto, photoActionLabels, activePin, activeRouteText, mapFitPoints, straightRoute, routeSummary, UNLOCATED_ACTIVE_TEXT, orderNameText, photoSection, PHOTO_SHEET_TITLE } from "./shipper";
 import { PHOTO_TOO_LARGE_MESSAGE } from "../inventory/photoUpload";
 
 const order = (id: string, status: ShipperOrder["status"], extra: Partial<ShipperOrder> = {}): ShipperOrder => ({
@@ -155,4 +155,20 @@ test("Bản đồ: the active delivery is highlighted, fitted with my position, 
   assert.equal(activeRouteText(fallback), `Đến đơn đang giao: ${routeSummary(fallback)}`);
   assert.match(activeRouteText({ coordinates: [[0, 0], [0, 1]], distanceM: 3200, durationS: 720, straight: false }), /3,2 km · 12 phút$/);
   assert.equal(UNLOCATED_ACTIVE_TEXT, "Đơn đang giao chưa có vị trí trên bản đồ");
+});
+
+test("photo sheet: title and order line 'Đơn của <tên> · <n> món' (no ids)", () => {
+  assert.equal(PHOTO_SHEET_TITLE, "Chụp ảnh giao hàng");
+  assert.equal(orderNameText({ receiverName: "Lan", itemCount: 3 }), "Đơn của Lan · 3 món");
+  assert.equal(orderNameText({ receiverName: "  ", itemCount: 1 }), "Đơn của người nhận · 1 món");
+  assert.equal(orderNameText({ receiverName: null, itemCount: 2 }).includes("ord"), false);
+});
+
+test("order detail › Ảnh giao hàng: photo (thumbnail + corner camera), empty (camera next to the title), hidden otherwise", () => {
+  const photo = { url: "/api/shopping-list/shipper/orders/o/delivery-photo?v=1", takenAt: null };
+  assert.equal(photoSection({ status: "SHIPPING", deliveryPhoto: photo }), "photo");
+  assert.equal(photoSection({ status: "DELIVERED", deliveryPhoto: photo }), "photo");
+  assert.equal(photoSection({ status: "SHIPPING", deliveryPhoto: null }), "empty");
+  assert.equal(photoSection({ status: "DELIVERED" }), "empty");
+  for (const status of ["PENDING", "CANCELLED", "FAILED"] as const) assert.equal(photoSection({ status, deliveryPhoto: photo }), "hidden");
 });

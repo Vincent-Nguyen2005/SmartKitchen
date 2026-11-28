@@ -251,6 +251,18 @@ export const NO_SHIPPING_ORDER_TEXT = "Bạn chưa có đơn đang giao để ch
 /** "Chụp ảnh giao hàng" / "Chụp lại ảnh giao hàng" once a photo was taken. */
 export const photoButtonText = (order: Pick<ShipperOrder, "hasDeliveryPhoto">): string => (order.hasDeliveryPhoto ? "Chụp lại ảnh giao hàng" : "Chụp ảnh giao hàng");
 export const PHOTO_SAVED_TEXT = "Đã lưu ảnh giao hàng.";
+/** The photo sheet's order line: "Đơn của Lan · 3 món" (no ids). */
+export const orderNameText = (order: Pick<ShipperOrder, "receiverName" | "itemCount">): string =>
+  `Đơn của ${order.receiverName?.trim() || "người nhận"} · ${itemCountText(order.itemCount)}`;
+/**
+ * Order detail › "Ảnh giao hàng": hidden for orders whose photo cannot change; "photo" (thumbnail with a small camera
+ * button on its corner) or "empty" (only a small camera button next to the title). Same on SHIPPING and DELIVERED.
+ */
+export type PhotoSection = "hidden" | "photo" | "empty";
+export const photoSection = (order: Pick<ShipperOrder, "status" | "deliveryPhoto">): PhotoSection =>
+  !canChangePhoto(order.status) ? "hidden" : order.deliveryPhoto ? "photo" : "empty";
+export const PHOTO_SHEET_TITLE = "Chụp ảnh giao hàng";
+
 /** The photo can be taken or changed while being delivered and any time after delivery (not cancelled / failed). */
 export const canChangePhoto = (status: ShipperOrder["status"]): boolean => status === "SHIPPING" || status === "DELIVERED";
 /** Photo sheet buttons: "Chụp ảnh" / "Chọn ảnh", or "Chụp lại" / "Chọn ảnh khác" once there is a photo. */

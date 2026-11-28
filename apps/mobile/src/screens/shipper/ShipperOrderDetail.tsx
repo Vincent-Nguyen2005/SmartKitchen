@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Banknote, Camera, CheckCircle2, MapPin, Maximize2, MessageSquareText, Phone, StickyNote, User, X } from "lucide-react-native";
+import { Banknote, Camera, ImageOff, MapPin, Maximize2, MessageSquareText, Phone, StickyNote, User, X } from "lucide-react-native";
 import MapFrame from "../../components/MapFrame";
 import ShipperRouteMap from "./ShipperRouteMap";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
+import AuthImage from "../../components/AuthImage";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  ACCEPT_BLOCKED_TEXT, canChangePhoto, deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoButtonText, placedText, smsUrl, telUrl,
+  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoSection, placedText, smsUrl, telUrl,
   type FailReason, type ShipperOrder, type ShipperScope,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -42,6 +43,7 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
   const [routeOpen, setRouteOpen] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+  const [photoLarge, setPhotoLarge] = useState(false);
   const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async (id: string) => {
@@ -53,7 +55,7 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
     }
   }, [api, origin]);
   useEffect(() => {
-    setOrder(null); setFailOpen(false); setReason(null); setOtherReason(""); setPhotoOpen(false); setPhotoNotice(null);
+    setOrder(null); setFailOpen(false); setReason(null); setOtherReason(""); setPhotoOpen(false); setPhotoNotice(null); setPhotoLarge(false);
     if (orderId) void load(orderId);
   }, [orderId, load]);
 
@@ -196,17 +198,27 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
                   <Text style={local.totalValue}>{formatVnd(order.codAmount)}</Text>
                 </View>
               </View>
-              {canChangePhoto(order.status) ? (
+              {photoSection(order) !== "hidden" ? (
                 // Optional proof of delivery; can be changed while delivering and any time after (also from Lịch sử).
                 <View style={local.card}>
                   <View style={local.row}>
-                    <AppIcon icon={order.hasDeliveryPhoto ? CheckCircle2 : Camera} size="sm" color={order.hasDeliveryPhoto ? colors.success : colors.primary} />
-                    <Text style={[local.label, local.flex]}>{order.hasDeliveryPhoto ? "Đã có ảnh giao hàng" : "Ảnh giao hàng (không bắt buộc)"}</Text>
+                    <Text style={[local.sectionTitle, local.flex]}>Ảnh giao hàng</Text>
+                    {photoSection(order) === "empty" ? (
+                      <Pressable accessibilityRole="button" accessibilityLabel="Chụp ảnh giao hàng" onPress={() => { setPhotoNotice(null); setPhotoOpen(true); }} style={local.cameraButton}>
+                        <AppIcon icon={Camera} size="sm" color={colors.primaryText} />
+                      </Pressable>
+                    ) : null}
                   </View>
-                  <Pressable accessibilityRole="button" onPress={() => { setPhotoNotice(null); setPhotoOpen(true); }} style={local.secondary}>
-                    <AppIcon icon={Camera} size="sm" color={colors.primary} />
-                    <Text style={local.secondaryText}>{photoButtonText(order)}</Text>
-                  </Pressable>
+                  {photoSection(order) === "photo" && order.deliveryPhoto ? (
+                    <View style={local.photoWrap}>
+                      <Pressable accessibilityRole="imagebutton" accessibilityLabel="Ảnh giao hàng, chạm để phóng to" onPress={() => setPhotoLarge(true)} style={local.photoThumb}>
+                        <AuthImage url={order.deliveryPhoto.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng" style={local.photoImage} fallback={<View style={local.photoFallback}><AppIcon icon={ImageOff} size="md" color={colors.muted} /></View>} />
+                      </Pressable>
+                      <Pressable accessibilityRole="button" accessibilityLabel="Đổi ảnh giao hàng" onPress={() => { setPhotoNotice(null); setPhotoOpen(true); }} style={[local.cameraButton, local.cameraCorner]}>
+                        <AppIcon icon={Camera} size="sm" color={colors.primaryText} />
+                      </Pressable>
+                    </View>
+                  ) : null}
                   {photoNotice ? <Text style={local.meta} accessibilityLiveRegion="polite">{photoNotice}</Text> : null}
                 </View>
               ) : null}
@@ -261,6 +273,14 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
             </View>
           </View>
         ) : null}
+        {order?.deliveryPhoto ? (
+          <Modal animationType="fade" transparent visible={photoLarge} onRequestClose={() => setPhotoLarge(false)}>
+            <View style={local.viewer}>
+              <AuthImage url={order.deliveryPhoto.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng phóng to" style={local.viewerImage} resizeMode="contain" fallback={<ActivityIndicator color={colors.surface} />} />
+              <View style={local.viewerClose}><IconButton icon={X} accessibilityLabel="Đóng ảnh" color={colors.surface} onPress={() => setPhotoLarge(false)} /></View>
+            </View>
+          </Modal>
+        ) : null}
         <DeliveryPhotoSheet
           order={photoOpen ? order : null}
           accessToken={accessToken}
@@ -306,6 +326,15 @@ const local = StyleSheet.create({
   sms: { alignItems: "center", borderColor: colors.primary, borderRadius: radius.sm, borderWidth: 1, flex: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: 52 },
   smsText: { ...textStyles.labelSmall, color: colors.primary },
   pressed: { opacity: 0.75 },
+  cameraButton: { alignItems: "center", backgroundColor: colors.primary, borderRadius: 20, height: 40, justifyContent: "center", width: 40 },
+  cameraCorner: { borderColor: colors.surface, borderWidth: 2, bottom: -spacing.sm, position: "absolute", right: -spacing.sm },
+  photoWrap: { alignSelf: "flex-start", marginBottom: spacing.sm, marginRight: spacing.sm },
+  photoThumb: { borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, height: 140, overflow: "hidden", width: 140 },
+  photoImage: { height: "100%", width: "100%" },
+  photoFallback: { alignItems: "center", backgroundColor: colors.background, flex: 1, justifyContent: "center" },
+  viewer: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.92)", flex: 1, justifyContent: "center" },
+  viewerImage: { height: "80%", width: "100%" },
+  viewerClose: { position: "absolute", right: spacing.md, top: spacing.xl },
   noteRow: { alignItems: "flex-start", backgroundColor: colors.warningSoft, borderRadius: radius.sm, padding: spacing.sm },
   note: { ...textStyles.bodySmall, flex: 1 },
   line: { alignItems: "flex-start", flexDirection: "row", gap: spacing.md, paddingVertical: spacing.sm },
