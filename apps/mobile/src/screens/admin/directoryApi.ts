@@ -16,6 +16,8 @@ export type AdminUser = {
   role: UserRole;
   emailVerified: boolean;
   createdAt: string;
+  /** Hồ sơ photo (loaded with the admin's token by UserAvatar); null when the user has none (shippers never do). */
+  avatarUrl?: string | null;
 };
 
 /** A family as an admin sees it: name, member count and created date only (no member data). */

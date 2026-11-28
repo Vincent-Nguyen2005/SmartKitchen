@@ -5,8 +5,11 @@ import { AppIcon, AppText, colors, radius, spacing, touchTarget } from "../../th
 import { Badge } from "../notifications/ui";
 import { displayName, initial, userRoleBadge, type AdminFamilySummary, type AdminUser } from "./directoryApi";
 import { familyFacts } from "./familyView";
+import UserAvatar from "../../components/UserAvatar";
+import { userAvatarProps } from "./userAvatar";
 
 type AvatarProps = { name: string | null; email: string | null };
+const AVATAR_SIZE = touchTarget - 4;
 
 /** Initial-letter avatar; decorative (the name next to it is what screen readers read). */
 export function Avatar({ name, email }: AvatarProps): React.JSX.Element {
@@ -19,13 +22,16 @@ export function Avatar({ name, email }: AvatarProps): React.JSX.Element {
 
 type UserRowProps = { user: AdminUser };
 
-/** One user: avatar, full name (body 16), email (caption 12), role badge. */
+/** One user: Hồ sơ photo (initials without one), full name (body 16), email (caption 12), role badge. */
 export function UserRow({ user }: UserRowProps): React.JSX.Element {
   const badge = userRoleBadge[user.role] ?? userRoleBadge.USER;
   const name = displayName(user);
   return (
     <View style={local.row} accessible accessibilityLabel={`${name}, ${user.email}, ${badge.label}`}>
-      <Avatar name={user.name} email={user.email} />
+      {/* Decorative: the row's label already names the user. Same size as the initials circle. */}
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <UserAvatar {...userAvatarProps(user)} size={AVATAR_SIZE} />
+      </View>
       <View style={local.text}>
         <AppText variant="body" numberOfLines={1}>{name}</AppText>
         <AppText variant="caption" numberOfLines={1}>{user.email}</AppText>
@@ -62,9 +68,9 @@ const local = StyleSheet.create({
     alignItems: "center",
     backgroundColor: colors.primarySoft,
     borderRadius: radius.pill,
-    height: touchTarget - 4,
+    height: AVATAR_SIZE,
     justifyContent: "center",
-    width: touchTarget - 4,
+    width: AVATAR_SIZE,
   },
   row: { alignItems: "center", flexDirection: "row", gap: spacing.md, minHeight: touchTarget, paddingVertical: spacing.sm },
   text: { flex: 1, minWidth: 0 },
