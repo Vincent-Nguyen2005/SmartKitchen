@@ -52,6 +52,13 @@ export const NETWORK_ERROR_MESSAGE = "Không kết nối được máy chủ. Ki
  */
 /** Identical GETs in flight / answered in the last 2 s share one response (requestCache.ts); writes clear it. */
 const getCache = createRequestCache<Response>({ ttlMs: 2000, copy: (response) => response.clone(), keep: (response) => response.ok });
+/** For refreshWithBackoff: how long a 429 asked to wait (ms), or null when the error is not a 429. */
+export const rateLimitWaitMs = (error: unknown): number | null => {
+  if (!(error instanceof ApiError) || error.status !== 429) return null;
+  const seconds = (error.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds;
+  return typeof seconds === "number" && seconds > 0 ? seconds * 1000 : 0;
+};
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -118,7 +125,10 @@ const request = async <T>(baseUrl: string, path: string, options: ApiRequestOpti
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
     const message = typeof payload.error === "string" ? payload.error : `Request failed (${response.status})`;
-    throw new ApiError(message, response.status, payload.details, typeof payload.code === "string" ? payload.code : undefined);
+    const limited = response.status === 429;
+    const details = payload.details ?? (limited ? { retryAfterSeconds: Number(payload.retryAfterSeconds ?? response.headers.get("Retry-After")) || undefined } : undefined);
+    const code = typeof payload.code === "string" ? payload.code : limited ? "RATE_LIMITED" : undefined;
+    throw new ApiError(message, response.status, details, code);
   }
   if (payload.success === true && payload.data && typeof payload.data === "object") {
     return payload.data as T;
@@ -148,9 +158,10 @@ export const authApi = {
   confirmPasswordReset: (email: string, code: string, newPassword: string) => request<{ message: string }>(AUTH_BASE_URL, "/password-reset/confirm", {
     method: "POST", body: JSON.stringify({ email, code, newPassword }),
   }),
-  refresh: (refreshToken: string) => request<{ accessToken: string; user: AuthUser; refreshToken?: string }>(AUTH_BASE_URL, "/refresh", {
+  /** `staleAccessToken` (may be expired) only lets the gateway count the refresh in this user's limit. */
+  refresh: (refreshToken: string, staleAccessToken?: string | null) => request<{ accessToken: string; user: AuthUser; refreshToken?: string }>(AUTH_BASE_URL, "/refresh", {
     method: "POST", headers: { "X-Refresh-Token-Mode": "body" }, body: JSON.stringify({ refreshToken }),
-  }),
+  }, staleAccessToken ?? undefined),
   logout: (accessToken: string, refreshToken: string) => request<void>(AUTH_BASE_URL, "/logout", {
     method: "POST", headers: { "X-Refresh-Token-Mode": "body" }, body: JSON.stringify({ refreshToken }),
   }, accessToken),

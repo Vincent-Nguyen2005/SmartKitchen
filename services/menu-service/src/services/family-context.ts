@@ -40,6 +40,8 @@ export const dbContextStore: ContextStore = {
 
 const cache = new Map<string, { expires: number; value: FamilyContext }>();
 export const clearFamilyContextCache = (): void => cache.clear();
+/** Drop one owner's cached context (after a membership / profile change) so the next read loads it again. */
+export const forgetFamilyContext = (owner: ContextOwner): void => { cache.delete(owner.familyId ? `family:${owner.familyId}` : `user:${owner.userId}`); };
 
 const defaultMember = (userId: string, name: string | null): MemberHealth => ({ userId, name, allergies: [], conditions: [], mealTargets: defaultMealTargets() });
 

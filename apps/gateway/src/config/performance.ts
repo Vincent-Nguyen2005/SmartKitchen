@@ -13,6 +13,8 @@ export const performanceConfig = {
   cacheTtlMs: numberEnv("CACHE_TTL_SECONDS", 30) * 1000,
   cacheMaxItems: numberEnv("CACHE_MAX_ITEMS", 100),
   trustProxy: process.env.TRUST_PROXY === "true" ? 1 : false,
+  /** A proxied request without an answer from the service in this time ends with 504. */
+  proxyTimeoutMs: numberEnv("PROXY_TIMEOUT_MS", 120_000),
 };
 
 export const cacheablePrefixes = ["/api/recipes/health", "/api/notifications/promotions"];

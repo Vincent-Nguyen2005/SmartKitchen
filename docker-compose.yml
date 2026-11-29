@@ -36,6 +36,8 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in the root .env file}
       AUTH_SERVICE_URL: http://auth-service:4001
       DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@family-db:5432/family_db"
+      # Membership changes re-plan the family's saved menus (menu-service POST /internal/family-changed).
+      MENU_SERVICE_URL: http://menu-service:4007
     depends_on: { family-db: { condition: service_healthy } }
     healthcheck: { test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:4002/health || exit 1"], interval: 5s, timeout: 5s, retries: 10 }
   inventory-db:
@@ -76,8 +78,9 @@ services:
   nutrition-service:
     build: ./services/nutrition-service
     # Daily stats read meal-diary-service; suggestions read recipe-service (request time only, no depends_on).
-    # INTERNAL_API_KEY protects /internal/profiles (family menus; never exposed by the gateway).
-    environment: { PORT: 4004, DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@nutrition-db:5432/nutrition_db", MEAL_DIARY_SERVICE_URL: http://meal-diary-service:4005, RECIPE_SERVICE_URL: http://recipe-service:4006, INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in the root .env file}" }
+    # INTERNAL_API_KEY protects /internal/profiles (family menus; never exposed by the gateway). A saved profile or
+    # health selection tells menu-service (MENU_SERVICE_URL) to re-plan the family's saved menus.
+    environment: { PORT: 4004, DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@nutrition-db:5432/nutrition_db", MEAL_DIARY_SERVICE_URL: http://meal-diary-service:4005, RECIPE_SERVICE_URL: http://recipe-service:4006, MENU_SERVICE_URL: http://menu-service:4007, INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in the root .env file}" }
     depends_on: { nutrition-db: { condition: service_healthy } }
     healthcheck: { test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:4004/health || exit 1"], interval: 5s, timeout: 5s, retries: 10 }
   meal-diary-db:

@@ -162,6 +162,35 @@ describe("/api/health aggregation", () => {
   }, 8000);
 });
 
+describe("upstream connections (QA 2026-11 M5)", () => {
+  it("proxied requests reuse kept-alive connections to the service instead of one TCP connection each", async () => {
+    let connections = 0;
+    const counting = express();
+    counting.use((_req, res) => res.json({ ok: true }));
+    const server = await listen(counting);
+    server.on("connection", () => { connections += 1; });
+    pointAllRoutesAt(urlOf(server));
+    const app = createApp({ jwtSecret: null });
+    for (let index = 0; index < 20; index++) expect((await request(app).get(`/api/recipes/x${index}`)).status).toBe(200);
+    expect(connections).toBeLessThanOrEqual(2);
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it("a service that never answers ends with 504 after PROXY_TIMEOUT_MS", async () => {
+    vi.resetModules();
+    process.env.PROXY_TIMEOUT_MS = "300";
+    const { createApp: createTimedApp } = await import("./app");
+    process.env.RECIPE_SERVICE_URL = hangingUrl;
+    const started = Date.now();
+    const response = await request(createTimedApp({ jwtSecret: null })).get("/api/recipes/slow");
+    expect(response.status).toBe(504);
+    expect(response.body.error).toBe("UPSTREAM_TIMEOUT");
+    expect(Date.now() - started).toBeLessThan(3000);
+    delete process.env.PROXY_TIMEOUT_MS;
+  }, 8000);
+});
+
 describe("rate limiting", () => {
   it("returns 429 JSON after the limit but never limits health checks", async () => {
     vi.resetModules();
@@ -215,5 +244,37 @@ describe("rate limiting per user", () => {
     expect((await request(app).post("/api/auth/login").send({})).status).not.toBe(429);
     expect((await request(app).post("/api/auth/login").send({})).status).toBe(429);
     delete process.env.AUTH_RATE_LIMIT_MAX;
+  });
+
+  it("refresh, logout and PATCH /me use the per-user limit (QA 2026-11); every credential route shares the per-IP one", async () => {
+    vi.resetModules();
+    process.env.AUTH_RATE_LIMIT_MAX = "3";
+    process.env.RATE_LIMIT_MAX = "5"; // anonymous per IP (credential calls count here too)
+    process.env.USER_RATE_LIMIT_MAX = "50";
+    const jwt = (await import("jsonwebtoken")).default;
+    const secret = "rate-limit-test-secret-with-enough-length";
+    const { createApp: createLimitedApp } = await import("./app");
+    const app = createLimitedApp({ jwtSecret: secret });
+    const fresh = `Bearer ${jwt.sign({ role: "USER" }, secret, { subject: "user-r", expiresIn: "15m" })}`;
+    // An access token that expired an hour ago still keys the refresh / logout by its user (signature verified).
+    const expired = `Bearer ${jwt.sign({ role: "USER", exp: Math.floor(Date.now() / 1000) - 3600 }, secret, { subject: "user-r" })}`;
+    for (let index = 0; index < 10; index++) {
+      expect((await request(app).post("/api/auth/refresh").set("Authorization", expired).send({})).status).not.toBe(429);
+      expect((await request(app).post("/api/auth/logout").set("Authorization", expired).send({})).status).not.toBe(429);
+      expect((await request(app).patch("/api/auth/me").set("Authorization", fresh).send({})).status).not.toBe(429);
+    }
+    // Credential endpoints (any case / trailing slash) share the per-IP auth bucket.
+    expect((await request(app).post("/api/auth/LOGIN/").send({})).status).not.toBe(429);
+    expect((await request(app).post("/api/auth/verify-otp").send({})).status).not.toBe(429);
+    expect((await request(app).post("/api/auth/password-reset/request").send({})).status).not.toBe(429);
+    expect((await request(app).post("/api/auth/resend-otp").send({})).status).toBe(429);
+    // A forged token is not a user: refresh then counts as anonymous per IP.
+    const forged = `Bearer ${jwt.sign({ role: "USER" }, "another-secret-another-secret-123", { subject: "user-x", expiresIn: "15m" })}`;
+    const statuses = [];
+    for (let index = 0; index < 3; index++) statuses.push((await request(app).post("/api/auth/refresh").set("Authorization", forged).send({})).status);
+    expect(statuses[2]).toBe(429);
+    delete process.env.AUTH_RATE_LIMIT_MAX;
+    delete process.env.RATE_LIMIT_MAX;
+    delete process.env.USER_RATE_LIMIT_MAX;
   });
 });

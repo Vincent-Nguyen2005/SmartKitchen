@@ -30,6 +30,7 @@ import { cuisineOf, mealTarget, planMeal, replanServings, RICE_SHARE, riceGrams,
 import { khoSnapshot, snapshotHash } from "./ai/ai-suggestions.service";
 import { menuPeople, scaleIngredients } from "./portions";
 import { conditionWarnings, familyAllergic, familyMealTarget, hasAllergen, type FamilyHealth, type HealthWarning } from "./family-health";
+import { healthKey } from "./health-key";
 
 const prisma = new PrismaClient();
 
@@ -862,6 +863,8 @@ export async function generateMenu(rawInput: GenerateMenuInput, client: PrismaCl
     servings: ownerFamily ? input.owner?.memberCount ?? null : 1,
     // No family health data has ever been loaded: allergies unknown, the app shows a notice on Lịch.
     healthUnavailable: input.health?.missing === true,
+    // The health context these dishes were planned for (menu-sync.ts re-plans later days when it changes).
+    healthKey: healthKey(input.health),
     khoHash,
     title,
     periodType: input.periodType,

@@ -2,6 +2,7 @@ import { randomBytes } from "crypto";
 import { FamilyRole, InvitationStatus, Prisma, PrismaClient } from ".prisma/client-family";
 import { assignableRole, effectiveRole } from "./roles";
 import { lookupProfiles } from "./user-profiles";
+import { notifyFamilyChanged } from "./menu-notify";
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -97,6 +98,8 @@ export class FamilyService {
       throw new FamilyServiceError("The owner cannot leave before ownership is transferred", 409);
     }
     await this.prisma.familyMember.delete({ where: { id: membership.id } });
+    // Saved menus follow the members (menu-service re-plans from today on).
+    void notifyFamilyChanged({ familyId: membership.familyId, userIds: [userId] });
   }
 
   async regenerateJoinCode(userId: string) {
@@ -204,13 +207,15 @@ export class FamilyService {
     }
 
     try {
-      return await this.prisma.$transaction(async (transaction) => {
+      const joined = await this.prisma.$transaction(async (transaction) => {
         const member = await transaction.familyMember.create({ data: { familyId, userId, role } });
         if (invitation) {
           await transaction.familyInvitation.update({ where: { id: invitation.id }, data: { status: InvitationStatus.ACCEPTED } });
         }
         return member;
       });
+      void notifyFamilyChanged({ familyId, userIds: [userId] });
+      return joined;
     } catch (error) {
       if (this.isUniqueError(error)) throw new FamilyServiceError("You already belong to this family", 409);
       throw error;
@@ -273,6 +278,7 @@ export class FamilyService {
       throw new FamilyServiceError("The family owner cannot be removed", 403);
     }
     await this.prisma.familyMember.delete({ where: { id: target.id } });
+    void notifyFamilyChanged({ familyId: family.id, userIds: [target.userId] });
   }
 
   /** Management actions (invite, join code, settings, roles, remove, transfer) are the owner's alone. */

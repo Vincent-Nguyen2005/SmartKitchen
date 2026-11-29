@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "crypto";
 import { FamilyRole, Prisma, PrismaClient } from ".prisma/client-family";
 import { FamilyServiceError } from "./family.service";
+import { notifyFamilyChanged } from "./menu-notify";
 
 /**
  * "QR gia đình": the family owner shows a one-time join QR; other users scan it and join.
@@ -80,6 +81,8 @@ export class FamilyQrService {
     if (membership) throw qrError("Bạn đang ở một gia đình khác. Hãy rời gia đình đó trước khi tham gia gia đình mới.", 409, "OTHER_FAMILY");
     try {
       const member = await this.prisma.familyMember.create({ data: { familyId: family.id, userId, role: FamilyRole.MEMBER } });
+      // Saved menus follow the members (menu-service re-plans from today on).
+      void notifyFamilyChanged({ familyId: family.id, userIds: [userId] });
       return { membership: member, family };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw qrError("Bạn đã ở trong gia đình này", 409, "ALREADY_MEMBER");

@@ -1,5 +1,7 @@
 import { MealType, PeriodType } from "../../node_modules/.prisma/client-menu";
-import { weekMissing } from "../services/week-missing";
+import { weekMissing, weekRange } from "../services/week-missing";
+import { fillableDays, menuSync } from "../services/menu-sync";
+import { vnDay } from "../services/kho-suggest";
 import axios from "axios";
 import { Request, Response } from "express";
 import { z } from "zod";
@@ -152,12 +154,28 @@ export const listRangeSchema = z.object({ from: dayParam.optional(), to: dayPara
   .refine((query) => (query.from === undefined) === (query.to === undefined), "from and to go together")
   .refine((query) => !query.from || !query.to || (query.from <= query.to && query.to.getTime() - query.from.getTime() <= 62 * 86_400_000), "to must be on or after from, at most 62 days later");
 
+/**
+ * Before a read that shows menus: missing days of the range are generated and saved menus follow the family's current
+ * health (menu-sync.ts; an allergen is replaced before answering). A failure here never fails the read itself.
+ */
+async function syncBeforeRead(owner: MenuOwner, days: string[], authorization?: string): Promise<void> {
+  try {
+    await menuSync(settingsClient).ensure(owner, { days, authorization });
+  } catch (error) {
+    process.stderr.write(`[menu-service] menu sync before read failed: ${error instanceof Error ? error.message : String(error)}
+`);
+  }
+}
+
 /** GET /week-missing: "Tuần này còn thiếu" for the caller's family (today through Sunday, computed on read). */
 export async function weekMissingController(request: Request, response: Response): Promise<void> {
   try {
     const owner = await requestOwner(request, response);
     if (!owner) return;
-    response.json(await weekMissing(owner, settingsClient, { authorization: request.header("authorization") ?? undefined }));
+    const authorization = request.header("authorization") ?? undefined;
+    const range = weekRange();
+    await syncBeforeRead(owner, fillableDays(range.from, range.to, vnDay()), authorization);
+    response.json(await weekMissing(owner, settingsClient, { authorization }));
   } catch (error) {
     handleError(error, response);
   }
@@ -168,6 +186,8 @@ export async function listMenusController(request: Request, response: Response):
     const { from, to } = listRangeSchema.parse(request.query);
     const owner = await requestOwner(request, response);
     if (!owner) return;
+    const days = from && to ? fillableDays(from.toISOString().slice(0, 10), to.toISOString().slice(0, 10), vnDay()) : [];
+    await syncBeforeRead(owner, days, request.header("authorization") ?? undefined);
     response.json(await listMenus(owner, undefined, from && to ? { from, to } : undefined));
   } catch (error) {
     handleError(error, response);

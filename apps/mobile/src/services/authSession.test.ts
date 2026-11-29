@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAuthCoordinator, jwtExpiresAt, RefreshRejectedError, refreshDelayMs, sendWithRefresh } from "./authSession";
+import { createAuthCoordinator, jwtExpiresAt, REFRESH_BACKOFF_MS, RefreshRejectedError, refreshDelayMs, refreshWithBackoff, sendWithRefresh } from "./authSession";
 
 const jwtWith = (payload: object) => `h.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.s`;
 const response = (status: number) => ({ status }) as Response;
@@ -78,4 +78,35 @@ test("proactive refresh: one minute before expiry, now when expired, null when u
   assert.equal(refreshDelayMs(jwtWith({ exp: now / 1000 - 5 }), now), 0);
   assert.equal(refreshDelayMs("not-a-jwt", now), null);
   assert.equal(refreshDelayMs(jwtWith({ sub: "u" }), now), null);
+});
+
+test("refresh rate-limited (429): retried with backoff, Retry-After honoured (capped); never a RefreshRejectedError", async () => {
+  const limited = (seconds: number) => Object.assign(new Error("RATE_LIMITED"), { status: 429, seconds });
+  const waitOf = (error: unknown) => ((error as { status?: number }).status === 429 ? (error as { seconds: number }).seconds * 1000 : null);
+  const waits: number[] = [];
+  const wait = async (ms: number) => { waits.push(ms); };
+  let calls = 0;
+  const ok = await refreshWithBackoff(async () => { calls += 1; if (calls < 3) throw limited(calls === 1 ? 0 : 5); return "token"; }, waitOf, wait);
+  assert.equal(ok, "token");
+  assert.deepEqual(waits, [REFRESH_BACKOFF_MS[0], 5000]);
+  // Every try limited: the 429 comes back (a temporary error; the coordinator only signs out on RefreshRejectedError).
+  waits.length = 0;
+  await assert.rejects(refreshWithBackoff(async () => { throw limited(60); }, waitOf, wait), (error: unknown) => !(error instanceof RefreshRejectedError) && (error as { status: number }).status === 429);
+  assert.deepEqual(waits, REFRESH_BACKOFF_MS.map(() => REFRESH_BACKOFF_MS[REFRESH_BACKOFF_MS.length - 1]));
+  // A rejected refresh is not retried.
+  let rejected = 0;
+  await assert.rejects(refreshWithBackoff(async () => { rejected += 1; throw new RefreshRejectedError(); }, waitOf, wait), RefreshRejectedError);
+  assert.equal(rejected, 1);
+});
+
+test("a refresh that keeps failing with 429 does not end the session", async () => {
+  const coordinator = createAuthCoordinator();
+  coordinator.setToken("old");
+  let expired = 0;
+  coordinator.configure({
+    refresh: () => refreshWithBackoff(async () => { throw Object.assign(new Error("RATE_LIMITED"), { status: 429 }); }, () => 0, async () => undefined),
+    onExpired: () => { expired += 1; },
+  });
+  await assert.rejects(coordinator.refresh("old"));
+  assert.equal(expired, 0);
 });

@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
+import { createSecretKey, type KeyObject } from "node:crypto";
 
 /**
  * Matches services/auth-service/src/services/auth.service.ts:
@@ -16,6 +17,38 @@ export const IDENTITY_HEADERS = ["x-user-id", "x-user-role"] as const;
 export const resolveJwtSecret = (env: NodeJS.ProcessEnv = process.env): string | null => {
   if (env.JWT_SECRET) return env.JWT_SECRET;
   return env.NODE_ENV === "production" ? null : DEV_FALLBACK_SECRET;
+};
+
+/**
+ * The HMAC key as a KeyObject, built once per secret (QA 2026-11, M5). Given a string, jsonwebtoken 9 first tries
+ * crypto.createPublicKey on it, which throws for an HMAC secret, then falls back to createSecretKey, on EVERY verify:
+ * in a CPU profile under load that was the gateway's single most expensive function.
+ */
+const verificationKeys = new Map<string, KeyObject>();
+export const verificationKey = (secret: string): KeyObject => {
+  let key = verificationKeys.get(secret);
+  if (!key) {
+    key = createSecretKey(Buffer.from(secret, "utf8"));
+    verificationKeys.set(secret, key);
+  }
+  return key;
+};
+
+type Verified = { token: string; payload: JwtPayload | string; expiryIgnored: boolean };
+const VERIFIED = Symbol("verifiedAccessToken");
+
+/**
+ * jwt.verify (HS256 only) with the result kept on the request, so the rate limiter and authentication verify a token
+ * once per request. A result obtained with ignoreExpiration is never reused for a check that needs an unexpired token.
+ * Throws like jwt.verify; failures are not cached.
+ */
+export const verifyAccessToken = (request: Request, token: string, secret: string, ignoreExpiration = false): JwtPayload | string => {
+  const holder = request as Request & { [VERIFIED]?: Verified };
+  const cached = holder[VERIFIED];
+  if (cached && cached.token === token && (ignoreExpiration || !cached.expiryIgnored)) return cached.payload;
+  const payload = jwt.verify(token, verificationKey(secret), { algorithms: ALLOWED_ALGORITHMS, ignoreExpiration });
+  holder[VERIFIED] = { token, payload, expiryIgnored: ignoreExpiration };
+  return payload;
 };
 
 /** Routes where an invalid/expired token must never cause a 401 (login, refresh, health). */
@@ -41,7 +74,7 @@ export const createAuthenticate = (secret: string | null = resolveJwtSecret()) =
 
     let payload: JwtPayload | string;
     try {
-      payload = jwt.verify(token, secret, { algorithms: ALLOWED_ALGORITHMS });
+      payload = verifyAccessToken(request, token, secret);
     } catch (error) {
       unauthorized(response, error instanceof jwt.TokenExpiredError ? "Access token expired" : "Invalid access token");
       return;
