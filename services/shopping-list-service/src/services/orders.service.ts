@@ -9,6 +9,10 @@ import { normalizedName } from "./shopping-list.service";
 import { lineTotalOf, paidUnitPrice, type CatalogInfo } from "./spending.service";
 import { applyPromotions, type PromotionResult } from "./checkout-promotion";
 import { PromotionsService } from "./promotions.service";
+import { FINISHED_STATUSES, isListed, listedWhere, sortOrderList } from "./order-list";
+
+/** Upper bound of the listed set (active orders + one week of finished ones). */
+const MAX_LISTED_ORDERS = 500;
 
 /**
  * Đi chợ delivery orders, paid cash on delivery (COD).
@@ -316,14 +320,21 @@ export class OrdersService {
   }
 
   /** The family's orders, newest first (all statuses). */
-  static async list(familyId: string, options: { page?: number; limit?: number } = {}) {
+  /**
+   * The customer's Đơn hàng list (order-list.ts): PENDING, then SHIPPING, then finished, newest first in each group;
+   * finished orders leave it 7 Vietnam days after their final status, and those `userId` hid ("Ẩn") are left out for
+   * that user only. The listed set is small (active orders + one week of finished ones), so it is sorted and paged here.
+   */
+  static async list(familyId: string, options: { page?: number; limit?: number; userId?: string; now?: Date } = {}) {
     const limit = Math.min(50, Math.max(1, options.limit ?? 20));
     const page = Math.max(1, options.page ?? 1);
-    const where = { familyId, buyerUserId: { not: null } };
-    const [rows, total] = await Promise.all([
-      prisma.purchase.findMany({ where, orderBy: { purchasedAt: "desc" }, skip: (page - 1) * limit, take: limit, include: ORDER_INCLUDE }),
-      prisma.purchase.count({ where }),
-    ]);
+    const listed = await prisma.purchase.findMany({ where: listedWhere(familyId, options.now), orderBy: { purchasedAt: "desc" }, take: MAX_LISTED_ORDERS, include: ORDER_INCLUDE });
+    const hidden = options.userId && listed.length > 0
+      ? new Set((await prisma.orderHide.findMany({ where: { userId: options.userId, purchaseId: { in: listed.map((order) => order.id) } }, select: { purchaseId: true } })).map((row) => row.purchaseId))
+      : new Set<string>();
+    const visible = sortOrderList(listed.filter((order) => !hidden.has(order.id) && isListed(order, options.now)));
+    const total = visible.length;
+    const rows = visible.slice((page - 1) * limit, page * limit);
     // The shipper's name and phone once the order is on its way (and afterwards).
     const withShipper = rows.filter((order) => order.shipperId && ["SHIPPING", "DELIVERED", "FAILED"].includes(order.status));
     const profiles = await shipperProfiles(withShipper.map((order) => order.shipperId as string));
@@ -332,6 +343,24 @@ export class OrdersService {
       return { ...customerOrderView(order), shipper: profile ? { name: profile.name, phone: profile.phone } : null };
     });
     return { items, page, limit, total };
+  }
+
+  /**
+   * "Ẩn" (Đơn hàng selection): hides finished orders of this family from `userId`'s own list. Idempotent (hiding twice
+   * changes nothing); other members' lists are unaffected. Active (PENDING / SHIPPING) orders and orders of another
+   * family are refused, never hidden.
+   */
+  static async hide(familyId: string, userId: string, orderIds: string[]) {
+    const ids = [...new Set(orderIds)];
+    const finished = await prisma.purchase.findMany({
+      where: { id: { in: ids }, familyId, buyerUserId: { not: null }, status: { in: [...FINISHED_STATUSES] } },
+      select: { id: true },
+    });
+    const allowed = finished.map((order) => order.id);
+    if (allowed.length > 0) {
+      await prisma.orderHide.createMany({ data: allowed.map((purchaseId) => ({ purchaseId, userId })), skipDuplicates: true });
+    }
+    return { hidden: allowed, refused: ids.filter((id) => !allowed.includes(id)) };
   }
 
   /** The caller's last delivery details (prefill for the next order); null before their first order. */

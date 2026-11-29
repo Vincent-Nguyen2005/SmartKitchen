@@ -58,3 +58,26 @@ export function listedInKho<T extends { expiryDate?: string | null }>(items: rea
     return days === null || -days <= graceDays;
   });
 }
+
+/**
+ * Kho list order (also for search results, which are a filter of this list):
+ * 1. "Đang giao" rows (an Đi chợ order not delivered yet);
+ * 2. every other row with an expiry day, earliest first: expired rows still in their grace days ("Đã hết hạn N ngày")
+ *    come first by date, then "Hết hạn hôm nay", "Còn 1 ngày", "Còn 2 ngày", … and the later ones;
+ * 3. rows without an expiry day last.
+ * Ties (same group and day) by name (Vietnamese order, case-insensitive). Pure; covered by expiry.test.ts.
+ */
+export function sortKho<T extends { name: string; expiryDate?: string | null; deliveryOrderId?: string | null }>(items: readonly T[]): T[] {
+  const day = (item: T): string | null => (item.expiryDate ? /^(\d{4}-\d{2}-\d{2})/.exec(item.expiryDate)?.[1] ?? null : null);
+  const rank = (item: T): number => (item.deliveryOrderId ? 0 : day(item) ? 1 : 2);
+  return [...items].sort((left, right) => {
+    const byGroup = rank(left) - rank(right);
+    if (byGroup !== 0) return byGroup;
+    const leftDay = day(left);
+    const rightDay = day(right);
+    if (leftDay && rightDay && leftDay !== rightDay) return leftDay < rightDay ? -1 : 1;
+    if (leftDay && !rightDay) return -1;
+    if (!leftDay && rightDay) return 1;
+    return left.name.localeCompare(right.name, "vi", { sensitivity: "base" });
+  });
+}

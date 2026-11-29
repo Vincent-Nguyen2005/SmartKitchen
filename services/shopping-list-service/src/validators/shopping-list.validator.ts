@@ -84,6 +84,11 @@ export const checkoutPreviewBodySchema = z.object({ familyId: z.string().guid(),
 
 export const generateBodySchema = z.object({ familyId: z.string().guid() });
 
+/** POST /orders/hide: finished orders to hide from the caller's own Đơn hàng list. */
+export const hideOrdersBodySchema = z.object({
+  familyId: z.string().guid(),
+  orderIds: z.array(z.string().guid()).min(1).max(100),
+});
 export const ordersQuerySchema = z.object({
   familyId: z.string().guid(),
   page: z.coerce.number().int().min(1).max(1000).optional(),

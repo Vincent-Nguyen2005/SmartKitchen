@@ -32,7 +32,7 @@ import { photoUploadErrorMessage } from "./photoUpload";
 import { filterByName } from "../../services/localSearch";
 import { catalogImageFor, catalogUnitLabelFor, useCatalogImages } from "./catalogImages";
 import { choiceFor, choiceLabel, kitchenAmount, UNIT_CHOICES } from "./unitChoices";
-import { expiryInfo, listedInKho } from "./expiry";
+import { expiryInfo, listedInKho, sortKho } from "./expiry";
 
 function formatDateDdMmYyyy(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -139,7 +139,8 @@ export default function InventoryListScreen({
   const filteredItems = useMemo(() => {
     // Case- and accent-insensitive on the loaded items ("ca rot" finds "Cà rốt"); typing sends no request.
     // An item that passed its grace days while the list was open leaves it too (same rule as the server).
-    return filterByName(listedInKho(items, graceDays), search);
+    // Đang giao first, then by expiry day (nearest first), no expiry last (sortKho); search keeps that order.
+    return sortKho(filterByName(listedInKho(items, graceDays), search));
   }, [items, search, graceDays]);
 
   // A new search shows its results from the top.

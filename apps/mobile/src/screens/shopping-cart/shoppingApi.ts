@@ -134,6 +134,9 @@ export const shoppingApi = {
   lastDelivery: (token: string, familyId: string) =>
     request<{ delivery: { address: string | null; latitude: number | null; longitude: number | null; receiverName: string | null; receiverPhone: string | null } | null }>(token, `/api/shopping-list/orders/last-delivery${familyQuery(familyId)}`),
   /** "Hủy đơn" (only while the order waits for a shipper). */
+  /** "Ẩn": finished orders leave the caller's own Đơn hàng list (never deleted; other members keep seeing them). */
+  hideOrders: (token: string, familyId: string, orderIds: string[]) =>
+    request<{ hidden: string[]; refused: string[] }>(token, "/api/shopping-list/orders/hide", "POST", { familyId, orderIds }),
   cancelOrder: (token: string, familyId: string, orderId: string) =>
     request<{ order: Order }>(token, `/api/shopping-list/orders/${encodeURIComponent(orderId)}/cancel${familyQuery(familyId)}`, "POST", {}),
   updateItem: (token: string, familyId: string, itemId: string, changes: { quantity?: number; note?: string | null }) =>

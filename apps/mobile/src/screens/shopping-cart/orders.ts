@@ -133,3 +133,25 @@ export const pinWithAddress = (point: { latitude: number; longitude: number }, a
 /** The address text changed: a pin for another text is dropped (with the hint); without a pin nothing changes. */
 export const pinAfterTyping = (pin: CheckoutPin, text: string): CheckoutPin =>
   pin.point && text.trim() !== (pin.pinnedAddress ?? "").trim() ? { point: null, pinnedAddress: null, addressChanged: true } : pin;
+
+// Đơn hàng list ----------------------------------------------------------------------------------------------------
+// The server (shopping-list-service order-list.ts) already orders the list and leaves out finished orders 7 Vietnam
+// days after their final status and those this user hid; the same order is applied here so a local change (a cancel,
+// a hide) never reshuffles the list differently.
+
+/** Finished orders: the only ones that can be selected and hidden ("Ẩn"). */
+export const FINISHED_ORDER_STATUSES: readonly OrderStatus[] = ["DELIVERED", "CANCELLED", "FAILED"];
+export const canHideOrder = (status: OrderStatus): boolean => FINISHED_ORDER_STATUSES.includes(status);
+/** Days a finished order stays in the list (same constant as the server). */
+export const ORDER_LIST_VISIBLE_DAYS = 7;
+export const ORDERS_FOOTER_TEXT = `Đơn cũ hơn ${ORDER_LIST_VISIBLE_DAYS} ngày xem trong Chi tiêu`;
+export const hideConfirmTitle = (count: number): string => `Ẩn ${count} đơn khỏi danh sách?`;
+
+const orderGroup = (status: OrderStatus): number => (status === "PENDING" ? 0 : status === "SHIPPING" ? 1 : 2);
+/** "Đã đặt" first, then "Đang giao", then finished; newest first within each group. */
+export const sortOrders = <T extends { status: OrderStatus; purchasedAt: string }>(orders: readonly T[]): T[] =>
+  [...orders].sort((left, right) => orderGroup(left.status) - orderGroup(right.status) || Date.parse(right.purchasedAt) - Date.parse(left.purchasedAt));
+
+/** The selected ids that may really be hidden (finished orders still in the list). */
+export const hideableSelection = (ids: readonly string[], orders: ReadonlyArray<{ id: string; status: OrderStatus }>): string[] =>
+  ids.filter((id) => orders.some((order) => order.id === id && canHideOrder(order.status)));

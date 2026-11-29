@@ -1,13 +1,15 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Linking, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { MapPin, Package, Phone, RefreshCw, Truck, X } from "lucide-react-native";
+import { CheckCircle2, EyeOff, MapPin, Package, Phone, RefreshCw, Truck, X } from "lucide-react-native";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { amountText } from "./unitDisplay";
 import { discountText } from "./checkoutSummary";
-import { canCancel, ORDER_STATUS, orderTime, type StatusTone } from "./orders";
+import { canCancel, canHideOrder, hideableSelection, hideConfirmTitle, ORDER_STATUS, ORDERS_FOOTER_TEXT, orderTime, sortOrders, type StatusTone } from "./orders";
+import { NO_SELECTION, selectionReducer } from "./selection";
+import { SelectionBar } from "../../components/SelectionBar";
 import { shoppingApi, type Order } from "./shoppingApi";
 
 /** focusOrderId: opened from an order notice; that order is scrolled to and highlighted. */
@@ -22,8 +24,11 @@ const TONES: Record<StatusTone, { background: string; text: string }> = {
 };
 
 /**
- * "Đơn hàng" (Giỏ hàng header): the family's delivery orders, newest first, with status, address, items and total
- * (cash on delivery). "Hủy đơn" while the order still waits for a shipper (in-app confirm).
+ * "Đơn hàng" (Giỏ hàng header): the family's delivery orders with status, address, items and total (cash on delivery).
+ * "Đã đặt" first, then "Đang giao", then finished orders, newest first in each; finished orders leave the list 7 days
+ * after their final status (they stay in Chi tiêu, footer line). "Hủy đơn" while the order still waits for a shipper.
+ * Long press a finished order: selection mode (like Thông báo; only finished orders can be selected) with "Ẩn" →
+ * "Ẩn N đơn khỏi danh sách?" hides them from this user's own list (server-side, per user; nothing is deleted).
  */
 export default function OrdersScreen({ visible, familyId, accessToken, onClose, onChanged, focusOrderId = null }: Props): React.JSX.Element {
   const [orders, setOrders] = useState<Order[] | null>(null);
@@ -31,6 +36,8 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
+  const [selection, dispatch] = useReducer(selectionReducer, NO_SELECTION);
+  const [hiding, setHiding] = useState(false);
   const list = useRef<FlatList<Order>>(null);
   const focusIndex = focusOrderId && orders ? orders.findIndex((order) => order.id === focusOrderId) : -1;
   // Once per opening: scroll the notice's order into view after the list rendered.
@@ -44,14 +51,34 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
     if (refresh) setRefreshing(true);
     setError(null);
     try {
-      setOrders((await shoppingApi.orders(accessToken, familyId)).items);
+      setOrders(sortOrders((await shoppingApi.orders(accessToken, familyId)).items));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Không tải được đơn hàng.");
     } finally {
       setRefreshing(false);
     }
   }, [accessToken, familyId]);
-  useEffect(() => { if (visible) { setOrders(null); void load(); } }, [visible, load]);
+  useEffect(() => { if (visible) { setOrders(null); dispatch({ type: "exit" }); void load(); } }, [visible, load]);
+
+  // Only finished orders take part in selection; a long press on another order does nothing.
+  const longPress = useCallback((order: Order) => { if (canHideOrder(order.status)) dispatch({ type: "longPress", id: order.id }); }, []);
+  const tap = useCallback((order: Order) => { if (canHideOrder(order.status)) dispatch({ type: "tap", id: order.id }); }, []);
+  const selectedIds = hideableSelection(selection.ids, orders ?? []);
+
+  const hide = async () => {
+    if (selectedIds.length === 0 || hiding) return;
+    if (!(await confirm({ title: hideConfirmTitle(selectedIds.length), message: "Đơn vẫn có trong Chi tiêu; chỉ ẩn khỏi danh sách của bạn.", confirmLabel: "Ẩn", cancelLabel: "Hủy" }))) return;
+    setHiding(true);
+    try {
+      const { hidden } = await shoppingApi.hideOrders(accessToken, familyId, selectedIds);
+      setOrders((current) => current?.filter((order) => !hidden.includes(order.id)) ?? current);
+      dispatch({ type: "exit" });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Chưa ẩn được đơn.");
+    } finally {
+      setHiding(false);
+    }
+  };
 
   const cancel = useCallback(async (order: Order) => {
     const ok = await confirm({ title: "Hủy đơn hàng?", message: `Đơn ${orderTime(order.purchasedAt)} (${formatVnd(order.total)}) sẽ bị hủy và các món "Đang giao" được bỏ khỏi Kho.`, cancelLabel: "Giữ đơn", confirmLabel: "Hủy đơn", destructive: true });
@@ -59,7 +86,7 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
     setBusyId(order.id);
     try {
       const { order: updated } = await shoppingApi.cancelOrder(accessToken, familyId, order.id);
-      setOrders((current) => current?.map((entry) => (entry.id === updated.id ? updated : entry)) ?? current);
+      setOrders((current) => (current ? sortOrders(current.map((entry) => (entry.id === updated.id ? updated : entry))) : current));
       onChanged?.();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Chưa hủy được đơn.");
@@ -70,7 +97,8 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
   }, [accessToken, confirm, familyId, load, onChanged]);
 
   return (
-    <Modal animationType="slide" visible={visible} onRequestClose={onClose}>
+    // Android back: leave selection mode first, then close.
+    <Modal animationType="slide" visible={visible} onRequestClose={() => (selection.active ? dispatch({ type: "exit" }) : onClose())}>
       <SafeAreaView style={local.screen} edges={["top", "bottom", "left", "right"]}>
         <View style={local.topBar}>
           <IconButton icon={X} accessibilityLabel="Đóng Đơn hàng" onPress={onClose} />
@@ -84,7 +112,10 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
             ref={list}
             data={orders ?? []}
             keyExtractor={(order) => order.id}
-            renderItem={({ item }) => <OrderCard order={item} busy={busyId === item.id} onCancel={cancel} highlighted={item.id === focusOrderId} />}
+            renderItem={({ item }) => (
+              <OrderCard order={item} busy={busyId === item.id} onCancel={cancel} highlighted={item.id === focusOrderId}
+                selecting={selection.active} selected={selection.ids.includes(item.id)} onLongPress={longPress} onTap={tap} />
+            )}
             // Rows have different heights: on a miss, jump near it by an estimate, then retry.
             onScrollToIndexFailed={({ index, averageItemLength }) => {
               list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
@@ -93,24 +124,54 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
             contentContainerStyle={local.content}
             ListHeaderComponent={error ? <Text style={local.error} accessibilityRole="alert">{error}</Text> : undefined}
             ListEmptyComponent={error ? <StateView icon={RefreshCw} text="Không tải được đơn hàng" action="Thử lại" onAction={() => void load()} /> : <StateView icon={Package} text="Chưa có đơn hàng" />}
+            ListFooterComponent={orders ? <Text style={local.footer}>{ORDERS_FOOTER_TEXT}</Text> : undefined}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} colors={[colors.primary]} />}
             showsVerticalScrollIndicator={false}
           />
         )}
+        {selection.active ? (
+          <SelectionBar state={{ active: true, count: selectedIds.length, busy: hiding, canAdd: selectedIds.length > 0 }}
+            onExit={() => dispatch({ type: "exit" })} onAdd={() => void hide()} actionLabel="Ẩn" actionIcon={EyeOff} />
+        ) : null}
         {dialog}
       </SafeAreaView>
     </Modal>
   );
 }
 
-const OrderCard = memo(function OrderCard({ order, busy, onCancel, highlighted = false }: { order: Order; busy: boolean; onCancel: (order: Order) => void; highlighted?: boolean }): React.JSX.Element {
+type CardProps = {
+  order: Order;
+  busy: boolean;
+  onCancel: (order: Order) => void;
+  highlighted?: boolean;
+  selecting: boolean;
+  selected: boolean;
+  onLongPress: (order: Order) => void;
+  onTap: (order: Order) => void;
+};
+
+const OrderCard = memo(function OrderCard({ order, busy, onCancel, highlighted = false, selecting, selected, onLongPress, onTap }: CardProps): React.JSX.Element {
   const status = ORDER_STATUS[order.status];
   const tone = TONES[status.tone];
+  const hideable = canHideOrder(order.status);
   return (
-    <View style={[local.card, highlighted && local.cardHighlighted]} accessible={false}>
+    <Pressable
+      // Long press a finished order: selection mode; while selecting, a tap toggles finished orders only.
+      onLongPress={hideable ? () => onLongPress(order) : undefined}
+      onPress={selecting && hideable ? () => onTap(order) : undefined}
+      // Only a selectable card is one accessible element; otherwise its own buttons stay reachable (Hủy đơn, Gọi).
+      accessible={selecting && hideable}
+      accessibilityRole={selecting && hideable ? "checkbox" : undefined}
+      accessibilityLabel={selecting && hideable ? `Đơn ${orderTime(order.purchasedAt)}, ${status.label}` : undefined}
+      accessibilityState={selecting && hideable ? { checked: selected } : undefined}
+      style={[local.card, highlighted && local.cardHighlighted, selected && local.cardSelected, selecting && !hideable && local.cardLocked]}
+    >
       <View style={local.cardHeader}>
         <Text style={local.cardTime}>{orderTime(order.purchasedAt)}</Text>
-        <View style={[local.chip, { backgroundColor: tone.background }]}><Text style={[local.chipText, { color: tone.text }]}>{status.label}</Text></View>
+        <View style={local.headerRight}>
+          {selecting && hideable ? <AppIcon icon={CheckCircle2} size="sm" color={selected ? colors.primary : colors.border} /> : null}
+          <View style={[local.chip, { backgroundColor: tone.background }]}><Text style={[local.chipText, { color: tone.text }]}>{status.label}</Text></View>
+        </View>
       </View>
       {order.deliveryAddress ? (
         <View style={local.addressRow}>
@@ -153,7 +214,7 @@ const OrderCard = memo(function OrderCard({ order, busy, onCancel, highlighted =
           </Pressable>
         ) : null}
       </View>
-    </View>
+    </Pressable>
   );
 });
 
@@ -183,6 +244,11 @@ const local = StyleSheet.create({
   // The order a tapped notice is about.
   cardHighlighted: { backgroundColor: colors.primarySoft, borderColor: colors.primary, borderWidth: 2, margin: -1 },
   cardHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
+  headerRight: { alignItems: "center", flexDirection: "row", gap: spacing.sm },
+  cardSelected: { borderColor: colors.primary, borderWidth: 2, margin: -1 },
+  // Active orders while selecting: visibly not selectable.
+  cardLocked: { opacity: 0.55 },
+  footer: { ...textStyles.caption, color: colors.muted, paddingVertical: spacing.md, textAlign: "center" },
   cardTime: { ...textStyles.label },
   chip: { borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   chipText: { ...textStyles.caption, fontWeight: "700" },
