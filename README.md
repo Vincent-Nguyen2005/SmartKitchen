@@ -28,6 +28,10 @@ Each teammate puts the current tunnel URL in their ignored `apps/mobile/.env.loc
 
 To run all 23 containers from pre-built images on one always-on PC with a stable HTTPS URL, use `docker-compose.prod.yml` with `scripts/self-host-start.sh` (or `.ps1`) and expose the gateway through Tailscale Funnel. Follow the [self-host guide](docs/deploy/self-host.md).
 
+### Azure VM (demo)
+
+The whole stack on one Ubuntu VM, built on the server, with Caddy for HTTPS (Let's Encrypt) on 80/443 as the only published ports: `docker-compose.yml` + `docker-compose.azure.yml`, scripts in `scripts/deploy/` (sequential build, PC backup → server restore with row-count check, daily backups, status). Step-by-step runbook (Vietnamese): [docs/deploy/azure.md](docs/deploy/azure.md).
+
 For the normal Compose mode, create the root `.env` **before** the first `docker compose up` (compose refuses to start without `JWT_SECRET`). The team-test command above creates this file automatically on a fresh clone. `.env` is git-ignored; never commit it.
 
 ```powershell
