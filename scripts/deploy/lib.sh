@@ -38,11 +38,11 @@ row_counts() {
   local service="$1" database="$2" table
   local tables
   tables="$("${COMPOSE[@]}" exec -T "$service" psql -U postgres -d "$database" -At \
-    -c "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name" | tr -d '')"
+    -c "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name" | tr -d '\r')"
   while IFS= read -r table; do
     [ -n "$table" ] || continue
     printf '%s %s %s\n' "$database" "$table" \
-      "$("${COMPOSE[@]}" exec -T "$service" psql -U postgres -d "$database" -At -c "SELECT count(*) FROM \"$table\"" < /dev/null | tr -d '')"
+      "$("${COMPOSE[@]}" exec -T "$service" psql -U postgres -d "$database" -At -c "SELECT count(*) FROM \"$table\"" < /dev/null | tr -d '\r')"
   done <<< "$tables"
 }
 
