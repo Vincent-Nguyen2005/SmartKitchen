@@ -7,7 +7,7 @@ import {
   familyQuerySchema,
   generateBodySchema,
   idParamSchema,
-  updateItemBodySchema, checkoutBodySchema, checkoutPreviewBodySchema, spendingQuerySchema, adminOrdersQuerySchema, revenueQuerySchema, ordersQuerySchema, shipperOrdersQuerySchema, failOrderBodySchema, shipperMapQuerySchema } from "../validators/shopping-list.validator";
+  updateItemBodySchema, checkoutBodySchema, checkoutPreviewBodySchema, spendingQuerySchema, adminOrdersQuerySchema, revenueQuerySchema, ordersQuerySchema, hideOrdersBodySchema, shipperOrdersQuerySchema, failOrderBodySchema, shipperMapQuerySchema } from "../validators/shopping-list.validator";
 import { DeliveryPhotoService } from "../services/delivery-photo.service";
 import { OrdersService } from "../services/orders.service";
 import { PromotionsService, promotionInputSchema } from "../services/promotions.service";
@@ -186,12 +186,25 @@ export class ShoppingListController {
     }
   }
 
-  /** GET /orders?familyId: the family's delivery orders, newest first (members only). */
+  /** GET /orders?familyId: the family's delivery orders for the caller's Đơn hàng list (order-list.ts; members only). */
   static async orders(req: Request, res: Response, next: NextFunction) {
     try {
       const query = ordersQuerySchema.parse(req.query);
-      await requireFamilyMembership(auth(req), query.familyId);
-      res.json({ success: true, data: await OrdersService.list(query.familyId, query) });
+      const request = auth(req);
+      await requireFamilyMembership(request, query.familyId);
+      res.json({ success: true, data: await OrdersService.list(query.familyId, { ...query, userId: request.authUser.userId }) });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /orders/hide { familyId, orderIds }: "Ẩn" finished orders from the caller's own list (members only). */
+  static async hideOrders(req: Request, res: Response, next: NextFunction) {
+    try {
+      const body = hideOrdersBodySchema.parse(req.body);
+      const request = auth(req);
+      await requireFamilyMembership(request, body.familyId);
+      res.json({ success: true, data: await OrdersService.hide(body.familyId, request.authUser.userId, body.orderIds) });
     } catch (err) {
       next(err);
     }

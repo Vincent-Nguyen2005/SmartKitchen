@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ADDRESS_CHANGED_HINT, NO_PIN, pinAfterTyping, pinWithAddress } from "./orders";
+import { ADDRESS_CHANGED_HINT, canHideOrder, hideableSelection, hideConfirmTitle, NO_PIN, pinAfterTyping, pinWithAddress, sortOrders } from "./orders";
 import { addressFromNominatim, addressText, canCancel, deliveryProblem, isValidVnPhone, mapPickerHtml, nominatimUrl, ORDER_STATUS, orderTime, parsePinMessage, pinFromFrameEvent } from "./orders";
 
 test("status chips and cancel rule", () => {
@@ -83,4 +83,24 @@ test("checkout: editing the address after setting a pin clears the pin and shows
   const again = pinWithAddress({ latitude: 10.78, longitude: 106.69 }, "5 Hai Bà Trưng, Quận 1");
   assert.deepEqual(again, { point: { latitude: 10.78, longitude: 106.69 }, pinnedAddress: "5 Hai Bà Trưng, Quận 1", addressChanged: false });
   assert.equal(ADDRESS_CHANGED_HINT, "Địa chỉ đã đổi — chọn lại trên bản đồ hoặc để hệ thống tự tìm vị trí");
+});
+
+test("Đơn hàng list: Đã đặt, then Đang giao, then finished; newest first in each group", () => {
+  const order = (id: string, status: "PENDING" | "SHIPPING" | "DELIVERED" | "CANCELLED" | "FAILED", purchasedAt: string) => ({ id, status, purchasedAt });
+  const sorted = sortOrders([
+    order("d-old", "DELIVERED", "2026-12-01T00:00:00Z"),
+    order("s-new", "SHIPPING", "2026-12-09T00:00:00Z"),
+    order("p-old", "PENDING", "2026-12-05T00:00:00Z"),
+    order("f-new", "FAILED", "2026-12-09T05:00:00Z"),
+    order("p-new", "PENDING", "2026-12-09T10:00:00Z"),
+    order("c-mid", "CANCELLED", "2026-12-04T00:00:00Z"),
+  ]);
+  assert.deepEqual(sorted.map((entry) => entry.id), ["p-new", "p-old", "s-new", "f-new", "c-mid", "d-old"]);
+});
+
+test("only finished orders can be selected and hidden; confirm text", () => {
+  assert.deepEqual((["PENDING", "SHIPPING", "DELIVERED", "CANCELLED", "FAILED"] as const).map(canHideOrder), [false, false, true, true, true]);
+  const orders = [{ id: "a", status: "DELIVERED" as const }, { id: "b", status: "SHIPPING" as const }, { id: "c", status: "CANCELLED" as const }];
+  assert.deepEqual(hideableSelection(["a", "b", "c", "gone"], orders), ["a", "c"]);
+  assert.equal(hideConfirmTitle(3), "Ẩn 3 đơn khỏi danh sách?");
 });

@@ -213,3 +213,14 @@ model DeliveryPhotoLog {
 
   @@index([orderId, createdAt])
 }
+
+/// "Ẩn" in the customer's Đơn hàng list: a finished order hidden by ONE family member, for their own list only.
+/// The order itself is untouched (Chi tiêu, Doanh thu, Tiền thu and admin Đơn hàng never read this table).
+model OrderHide {
+  purchaseId String   @db.Uuid
+  userId     String   @db.Uuid
+  hiddenAt   DateTime @default(now())
+
+  @@id([purchaseId, userId])
+  @@index([userId])
+}

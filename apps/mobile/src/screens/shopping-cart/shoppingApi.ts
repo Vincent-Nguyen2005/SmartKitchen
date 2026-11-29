@@ -107,8 +107,8 @@ const familyQuery = (familyId: string) => `?familyId=${encodeURIComponent(family
 
 export const shoppingApi = {
   /** "Chi tiêu": one Vietnam month (YYYY-MM) of the family's completed purchases; members only (403 otherwise). */
-  spending: <T>(token: string, familyId: string, month: string) =>
-    request<T>(token, `/api/shopping-list/spending${familyQuery(familyId)}&month=${encodeURIComponent(month)}&limit=100`),
+  spending: <T>(token: string, familyId: string, month: string, page = 1) =>
+    request<T>(token, `/api/shopping-list/spending${familyQuery(familyId)}&month=${encodeURIComponent(month)}&limit=100&page=${page}`),
   list: (token: string, familyId: string) => request<ShoppingList[]>(token, `/api/shopping-list/${familyQuery(familyId)}`),
   suggestions: (token: string, familyId: string) => request<ShoppingSuggestion[]>(token, `/api/shopping-list/suggestions${familyQuery(familyId)}`),
   generateFromMenu: (token: string, familyId: string) =>
@@ -134,6 +134,9 @@ export const shoppingApi = {
   lastDelivery: (token: string, familyId: string) =>
     request<{ delivery: { address: string | null; latitude: number | null; longitude: number | null; receiverName: string | null; receiverPhone: string | null } | null }>(token, `/api/shopping-list/orders/last-delivery${familyQuery(familyId)}`),
   /** "Hủy đơn" (only while the order waits for a shipper). */
+  /** "Ẩn": finished orders leave the caller's own Đơn hàng list (never deleted; other members keep seeing them). */
+  hideOrders: (token: string, familyId: string, orderIds: string[]) =>
+    request<{ hidden: string[]; refused: string[] }>(token, "/api/shopping-list/orders/hide", "POST", { familyId, orderIds }),
   cancelOrder: (token: string, familyId: string, orderId: string) =>
     request<{ order: Order }>(token, `/api/shopping-list/orders/${encodeURIComponent(orderId)}/cancel${familyQuery(familyId)}`, "POST", {}),
   updateItem: (token: string, familyId: string, itemId: string, changes: { quantity?: number; note?: string | null }) =>

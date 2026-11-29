@@ -34,6 +34,7 @@ router.get("/spending", ShoppingListController.spending);
 // Delivery orders (customer): list, last delivery details, cancel while PENDING.
 router.get("/orders", ShoppingListController.orders);
 router.get("/orders/last-delivery", ShoppingListController.lastDelivery);
+router.post("/orders/hide", ShoppingListController.hideOrders);
 router.post("/orders/:id/cancel", ShoppingListController.cancelOrder);
 // Shipper API: SHIPPER role in the token and an account that is still active (auth-service).
 const shipper = [requireShipper, requireActiveShipper];

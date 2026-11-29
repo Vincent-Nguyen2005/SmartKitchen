@@ -100,3 +100,26 @@ export const buyerOf = (members: Member[], buyerUserId: string | null): { name: 
   const member = members.find((entry) => entry.userId === buyerUserId);
   return member ? { name: member.displayName?.trim() || "Thành viên", avatarUrl: member.avatarUrl ?? null } : { name: "Thành viên cũ", avatarUrl: null };
 };
+
+// "Đơn đã mua" card -------------------------------------------------------------------------------------------------
+// The card keeps its look; with more than PURCHASES_VISIBLE_ROWS orders it gets a fixed height of that many rows and
+// scrolls inside (the month header, Tổng chi and Theo nhóm stay put). Pure; covered by spending.test.ts.
+
+export const PURCHASES_VISIBLE_ROWS = 5;
+/** Design height of one row (minHeight 64) and of the hairline divider between rows; the card measures the real one. */
+export const PURCHASE_ROW_HEIGHT = 64;
+
+/**
+ * The card's list height: null (as tall as its content) for PURCHASES_VISIBLE_ROWS or fewer orders, otherwise exactly
+ * that many rows plus the dividers between them.
+ */
+export const purchasesListHeight = (count: number, rowHeight: number = PURCHASE_ROW_HEIGHT, dividerHeight = 0.5): number | null =>
+  count <= PURCHASES_VISIBLE_ROWS ? null : PURCHASES_VISIBLE_ROWS * rowHeight + (PURCHASES_VISIBLE_ROWS - 1) * dividerHeight;
+
+/** The bottom fade shows while more rows are below the visible part (1 px tolerance), and is gone at the end. */
+export const showBottomFade = (scroll: { offsetY: number; viewportHeight: number; contentHeight: number }): boolean =>
+  scroll.viewportHeight > 0 && scroll.contentHeight - (scroll.offsetY + scroll.viewportHeight) > 1;
+
+/** Next page of the month's orders: when the server has more and the card is scrolled near its end (2 rows). */
+export const shouldLoadMore = (state: { loaded: number; total: number; loading: boolean; distanceFromEnd: number; rowHeight?: number }): boolean =>
+  !state.loading && state.loaded < state.total && state.distanceFromEnd <= 2 * (state.rowHeight ?? PURCHASE_ROW_HEIGHT);

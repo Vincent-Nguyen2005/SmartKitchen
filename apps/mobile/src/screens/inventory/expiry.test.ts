@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { daysUntil, expiryInfo, listedInKho } from "./expiry";
+import { daysUntil, expiryInfo, listedInKho, sortKho } from "./expiry";
 
 /** hh:mm on a Vietnam calendar day, as an instant (independent of the test machine's time zone). */
 const vn = (date: string, time = "10:00") => new Date(new Date(`${date}T${time}:00.000Z`).getTime() - 7 * 3_600_000);
@@ -48,4 +48,24 @@ test("the list keeps the server's grace days: 0 hides from the day after expiry,
   ];
   assert.deepEqual(listedInKho(items, 0, today).map((item) => item.id), ["today", "none"]);
   assert.deepEqual(listedInKho(items, 3, today).map((item) => item.id), ["today", "1-day", "3-days", "none"]);
+});
+
+test("Kho order: Đang giao, then by expiry day (expired in grace first, today, 1 day, …), no expiry last; ties by name", () => {
+  const row = (name: string, expiryDate: string | null, deliveryOrderId: string | null = null) => ({ name, expiryDate, deliveryOrderId });
+  const items = [
+    row("Sữa", null),
+    row("Gạo", "2026-12-20T00:00:00.000Z"),
+    row("Cà rốt", "2026-12-10T00:00:00.000Z"),      // today
+    row("Bắp cải", "2026-12-08T00:00:00.000Z"),     // expired 2 days ago (grace)
+    row("Táo", "2026-12-11T00:00:00.000Z"),         // 1 day
+    row("Thịt bò", "2026-12-25T00:00:00.000Z", "o1"), // being delivered
+    row("Muối", null),
+    row("Ớt", "2026-12-12T00:00:00.000Z"),          // 2 days
+    row("Cải xanh", "2026-12-10T00:00:00.000Z"),    // today (tie: by name)
+    row("Cá", null, "o2"),                          // being delivered, no expiry yet
+  ];
+  assert.deepEqual(sortKho(items).map((item) => item.name), ["Thịt bò", "Cá", "Bắp cải", "Cà rốt", "Cải xanh", "Táo", "Ớt", "Gạo", "Muối", "Sữa"]);
+  // Search results are a filter of the same list: the order is kept.
+  assert.deepEqual(sortKho(items.filter((item) => item.name.startsWith("C"))).map((item) => item.name), ["Cá", "Cà rốt", "Cải xanh"]);
+  assert.deepEqual(sortKho([]), []);
 });

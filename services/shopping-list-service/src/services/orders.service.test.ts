@@ -41,7 +41,9 @@ const mocks = vi.hoisted(() => {
   // Running checkout promotions (the service filters by date in the query; tests store only running ones).
   const checkoutPromotion = { findMany: vi.fn(async () => db.promotions) };
   // $executeRaw: the per-shipper advisory lock of accept (Postgres serializes it; nothing to do in memory).
-  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, $transaction: vi.fn(), $executeRaw: vi.fn(async () => 1),
+  // "Ẩn" rows of the Đơn hàng list (none unless a test hides orders).
+  const orderHide = { findMany: vi.fn(async () => [] as Array<{ purchaseId: string }>), createMany: vi.fn(async () => ({ count: 0 })) };
+  const prisma = { purchase, shoppingItem, shoppingList, purchaseHistory, checkoutPromotion, orderHide, $transaction: vi.fn(), $executeRaw: vi.fn(async () => 1),
     // Who took each order's current photo (latest first); none unless a test says so.
     deliveryPhotoLog: { findMany: vi.fn(async () => [] as Array<{ orderId: string; shipperId: string }>) } };
   prisma.$transaction.mockImplementation(async (run: (tx: typeof prisma) => Promise<unknown>) => run(prisma));
