@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, Sty
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Banknote, Camera, ImageOff, MapPin, Maximize2, MessageSquareText, Phone, StickyNote, User, X } from "lucide-react-native";
 import MapFrame from "../../components/MapFrame";
-import ShipperRouteMap from "./ShipperRouteMap";
+import ShipperMap from "./ShipperMap";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
 import AuthImage from "../../components/AuthImage";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
@@ -11,7 +11,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, directionsUrls, distanceText, FAIL_REASONS, failReasonText, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoSection, placedText, smsUrl, telUrl,
+  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, distanceText, FAIL_REASONS, failReasonText, focusFromOrder, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoSection, placedText, smsUrl, telUrl,
   type FailReason, type ShipperOrder, type ShipperScope,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -25,6 +25,8 @@ type Props = {
   onChanged: (movedTo?: ShipperScope) => void;
   /** The shipper is delivering another order: "Nhận đơn" is disabled (one active delivery at a time). */
   acceptBlocked?: boolean;
+  /** "Mở đơn" on ANOTHER order's pin in the map opened from here: show that order instead. */
+  onOpenOrder?: (orderId: string) => void;
 };
 
 /**
@@ -32,7 +34,7 @@ type Props = {
  * (quantity, unit price after discount with the original struck through, line total) and "Tổng tiền cần thu" = COD.
  * Actions: "Nhận đơn" (waiting), "Đã giao" with a confirm, "Không giao được" with a reason (mine, being delivered).
  */
-export default function ShipperOrderDetail({ orderId, origin, accessToken, onClose, onChanged, acceptBlocked = false }: Props): React.JSX.Element {
+export default function ShipperOrderDetail({ orderId, origin, accessToken, onClose, onChanged, acceptBlocked = false, onOpenOrder }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [order, setOrder] = useState<ShipperOrder | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +42,7 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
   const [failOpen, setFailOpen] = useState(false);
   const [reason, setReason] = useState<FailReason | null>(null);
   const [otherReason, setOtherReason] = useState("");
-  const [routeOpen, setRouteOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
   const [photoLarge, setPhotoLarge] = useState(false);
@@ -94,14 +96,6 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
   const contact = async (url: string, failure: string) => {
     try { await Linking.openURL(url); } catch { setError(failure); }
   };
-  const directions = async () => {
-    if (!order) return;
-    for (const url of directionsUrls(order, Platform.OS)) {
-      try { await Linking.openURL(url); return; } catch { /* next */ }
-    }
-    setError("Không mở được ứng dụng bản đồ.");
-  };
-
   const hasPoint = order?.latitude !== null && order?.latitude !== undefined && order?.longitude !== null && order?.longitude !== undefined;
   const distance = distanceText(order?.distanceKm ?? null);
 
@@ -121,12 +115,12 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
           <>
             <ScrollView contentContainerStyle={local.content} showsVerticalScrollIndicator={false}>
               {hasPoint ? (
-                // Tap: full-screen map with the shipper's position and the route (web: iframe, phones: WebView).
-                <Pressable accessibilityRole="button" accessibilityLabel="Mở bản đồ đường đi" onPress={() => setRouteOpen(true)} style={local.mapWrap}>
+                // Tap: the shipper map (the only full-screen map) opened on this order: its pin, my position, the route.
+                <Pressable accessibilityRole="button" accessibilityLabel="Mở bản đồ đơn này" onPress={() => setMapOpen(true)} style={local.mapWrap}>
                   <MapFrame html={mapViewHtml(order.latitude as number, order.longitude as number)} interactive={false} style={local.map} accessibilityLabel="Vị trí giao hàng" />
                   <View style={local.mapHint} pointerEvents="none">
                     <AppIcon icon={Maximize2} size="sm" color={colors.primary} />
-                    <Text style={local.mapHintText}>Xem đường đi</Text>
+                    <Text style={local.mapHintText}>Xem trên bản đồ</Text>
                   </View>
                 </Pressable>
               ) : null}
@@ -287,11 +281,15 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
           onClose={() => setPhotoOpen(false)}
           onSaved={(_id, photo) => { setPhotoOpen(false); setPhotoNotice(PHOTO_SAVED_TEXT); setOrder((current) => (current ? { ...current, hasDeliveryPhoto: true, deliveryPhoto: photo } : current)); onChanged(); }}
         />
-        <ShipperRouteMap
-          customer={routeOpen && order && hasPoint ? { latitude: order.latitude as number, longitude: order.longitude as number } : null}
-          address={order?.deliveryAddress ?? null}
-          onClose={() => setRouteOpen(false)}
-          onOpenExternal={() => void directions()}
+        <ShipperMap
+          visible={mapOpen && order !== null}
+          accessToken={accessToken}
+          focus={order ? focusFromOrder(order) : null}
+          // Closing (or "Mở đơn" on this order) returns to this detail; another order's pin opens that order here.
+          onClose={() => setMapOpen(false)}
+          onOpenOrder={(id) => { setMapOpen(false); if (order && id !== order.id) onOpenOrder?.(id); }}
+          onAccepted={() => { onChanged("mine"); if (orderId) void load(orderId); }}
+          acceptBlocked={acceptBlocked}
         />
         {dialog}
       </SafeAreaView>

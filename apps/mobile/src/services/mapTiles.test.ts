@@ -6,7 +6,7 @@ import {
   finalizeMapPage, isTileDiagnostic, MAP_TILES, MAP_WEBVIEW_USER_AGENT, mapPageBaseUrl, mapPageEnd, mapPageStart, mapTileUrl,
   parseTileMessage, TILE_DIAG_TOKEN, TILE_ERROR_TEXT, TILE_URL_TOKEN, tileLayerScript, tileNotice,
 } from "./mapTiles";
-import { mapViewHtml, pinsMapHtml, routeMapHtml, straightRoute } from "../screens/shipper/shipper";
+import { focusPlan, mapViewHtml, pinsMapHtml, straightRoute } from "../screens/shipper/shipper";
 import { mapPickerHtml } from "../screens/shopping-cart/orders";
 
 const customer = { latitude: 10.7725, longitude: 106.698 };
@@ -14,7 +14,10 @@ const me = { latitude: 10.76, longitude: 106.69 };
 const pages = {
   picker: mapPickerHtml(customer),
   orderSmallMap: mapViewHtml(customer.latitude, customer.longitude),
-  routeMap: routeMapHtml(customer, me, straightRoute(me, customer)),
+  shipperMapFocused: (() => {
+    const plan = focusPlan({ id: "p1", status: "PENDING", latitude: customer.latitude, longitude: customer.longitude, deliveryAddress: null, codAmount: 0, distanceKm: null }, [], me);
+    return pinsMapHtml(plan.pins, me, straightRoute(me, customer), { index: plan.focusIndex, fit: plan.fit });
+  })(),
   shipperMap: pinsMapHtml([{ id: "o1", kind: "mine", latitude: customer.latitude, longitude: customer.longitude, deliveryAddress: null, codAmount: 0, distanceKm: null }], me, straightRoute(me, customer)),
 };
 const API = "https://demo.ngrok-free.dev";

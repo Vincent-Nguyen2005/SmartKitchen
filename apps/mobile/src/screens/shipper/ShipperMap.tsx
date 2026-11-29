@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Banknote, Crosshair, MapPin, MapPinOff, Navigation, Phone, Route as RouteIcon, X } from "lucide-react-native";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
@@ -8,8 +8,8 @@ import LocationOffBanner from "../../components/LocationOffBanner";
 import { askToEnableLocation, positionOnce } from "../../services/location";
 import { LOCATION_DENIED_TEXT } from "../../services/locationState";
 import {
-  ACCEPT_BLOCKED_TEXT, activePin, activeRouteText, isPinMessage, loadRoute, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, shortAddress, telUrl, UNLOCATED_ACTIVE_TEXT,
-  type MapPin as Pin, type Point, type Route, type UnlocatedOrder,
+  ACCEPT_BLOCKED_TEXT, activePin, directionsUrls, focusPlan, focusRouteText, isPinMessage, loadRoute, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, shortAddress, telUrl,
+  UNLOCATED_ACTIVE_TEXT, type FocusPlan, type MapFocus, type MapPin as Pin, type Point, type Route, type UnlocatedOrder,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
 
@@ -23,22 +23,31 @@ type Props = {
   onAccepted: () => void;
   /** The shipper is delivering an order: waiting pins still show, "Nhận đơn" is disabled. */
   acceptBlocked?: boolean;
+  /**
+   * Open the map on this order (order detail: the tapped order; bottom bar: my active delivery). Null / absent: the
+   * overview. See focusPlan for what each kind of order shows.
+   */
+  focus?: MapFocus | null;
 };
 
 /**
- * "Bản đồ" (bottom bar, centre): full-screen OpenStreetMap with my active delivery (larger pin in the theme colour,
- * tap → the order), nearby waiting orders (grey, tap → card) and my position (blue dot, only when location is on).
- * On open it fits me and my active delivery and draws the route between us (OSRM, straight-line fallback) with
- * distance and ETA. An active delivery without a position is a notice with the address and "Gọi". Location follows the calm rules (services/location.ts):
+ * "Bản đồ": the shipper's only full-screen map (bottom bar, centre; and from an order's small map). OpenStreetMap
+ * (tiles through the gateway proxy) with my active delivery (larger pin in the theme colour, tap → the order), nearby
+ * waiting orders (grey, tap → card) and my position (blue dot, only when location is on).
+ * Opened on an order (`focus`): its pin is ringed and fitted with me; my active delivery gets the route with distance
+ * and ETA, a waiting order its card ("Nhận đơn") and the route distance; "Mở bằng ứng dụng bản đồ" opens the device's
+ * map app, only when tapped. Without focus it fits me and my active delivery and draws the route between us (OSRM,
+ * straight-line fallback) with distance and ETA. An active delivery without a position is a notice with the address and "Gọi". Location follows the calm rules (services/location.ts):
  * device location off → our banner, never a system dialog by itself; one position on open and on "Vị trí của tôi";
  * no tracking. The position is only sent for distances and never stored; admins never see it.
  */
-export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder, onAccepted, acceptBlocked = false }: Props): React.JSX.Element {
+export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder, onAccepted, acceptBlocked = false, focus = null }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
   const [me, setMe] = useState<Point | null>(null);
   const [pins, setPins] = useState<Pin[] | null>(null);
   const [unlocated, setUnlocated] = useState<UnlocatedOrder[]>([]);
   const [route, setRoute] = useState<Route | null>(null);
+  const [plan, setPlan] = useState<Pick<FocusPlan, "focusIndex" | "mode" | "fit"> | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [accepting, setAccepting] = useState(false);
@@ -57,17 +66,29 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
     setMe(point ?? null);
     try {
       const data = await api.map(point ?? null);
-      setPins(data.pins);
+      const next = focusPlan(focus, data.pins, point ?? null);
+      setPins(next.pins);
+      setPlan({ focusIndex: next.focusIndex, mode: next.mode, fit: next.fit });
+      // The focused order's card is open from the start.
+      setSelected(next.focusIndex);
       setUnlocated(data.unlocatedActive);
-      // Route from me to my active delivery (road route, else a straight line), only when both are known.
-      const active = activePin(data.pins);
-      setRoute(point && active ? await loadRoute(point, { latitude: active.latitude, longitude: active.longitude }) : null);
+      // Route from me to the focused order (or, in the overview, my active delivery): road route, else a straight line.
+      setRoute(point && next.routeTo ? await loadRoute(point, next.routeTo) : null);
     } catch (caught) {
       setError(shipperErrorText(caught, "load"));
     } finally {
       setBusy(false);
     }
-  }, [api]);
+  }, [api, focus]);
+
+  /** "Mở bằng ứng dụng bản đồ" (focused order): the device's map app, only when tapped. */
+  const openExternal = async () => {
+    if (!focus) return;
+    for (const url of directionsUrls(focus, Platform.OS)) {
+      try { await Linking.openURL(url); return; } catch { /* next */ }
+    }
+    setNotice("Không mở được ứng dụng bản đồ.");
+  };
 
   const accept = async (pin: Pin) => {
     setAccepting(true);
@@ -92,7 +113,7 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
 
   return (
     <Modal animationType="slide" visible={visible} onRequestClose={onClose}
-      onShow={() => { setPins(null); setUnlocated([]); setRoute(null); setNotice(null); void load(); }}>
+      onShow={() => { setPins(null); setPlan(null); setUnlocated([]); setRoute(null); setNotice(null); void load(); }}>
       <SafeAreaView style={local.screen} edges={["top", "bottom", "left", "right"]}>
         <View style={local.topBar}>
           <IconButton icon={X} accessibilityLabel="Đóng bản đồ" onPress={onClose} />
@@ -101,7 +122,7 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
         </View>
         <View style={local.mapArea}>
           {pins ? (
-            <MapFrame html={pinsMapHtml(pins, me, route)} style={local.map} accessibilityLabel={`Bản đồ: ${mine} đơn đang giao, ${pending} đơn chờ gần đây`}
+            <MapFrame html={pinsMapHtml(pins, me, route, plan && plan.mode !== "overview" ? { index: plan.focusIndex, fit: plan.fit } : null)} style={local.map} accessibilityLabel={`Bản đồ: ${mine} đơn đang giao, ${pending} đơn chờ gần đây`}
               acceptMessage={isPinMessage} onMessage={(data) => {
                 const index = pinIndexFrom(data, pins.length);
                 // My active delivery: straight to its detail; waiting orders: the small card.
@@ -136,7 +157,7 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
               </View>
             </View>
           ))}
-          {route ? <View style={local.inline}><AppIcon icon={RouteIcon} size="sm" color={colors.primary} /><Text style={local.route}>{activeRouteText(route)}</Text></View> : null}
+          {route ? <View style={local.inline}><AppIcon icon={RouteIcon} size="sm" color={colors.primary} /><Text style={local.route}>{focusRouteText(plan?.mode ?? "overview", route)}</Text></View> : null}
           {pin && card ? (
             <View style={local.card} accessible={false}>
               <View style={local.cardTop}>
@@ -164,6 +185,11 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
             {busy ? <ActivityIndicator color={colors.primary} /> : <AppIcon icon={Crosshair} size="sm" color={colors.primary} />}
             <Text style={local.secondaryText}>Vị trí của tôi</Text>
           </Pressable>
+          {focus ? (
+            <Pressable accessibilityRole="link" onPress={() => void openExternal()} style={local.link}>
+              <Text style={local.linkText}>Mở bằng ứng dụng bản đồ</Text>
+            </Pressable>
+          ) : null}
         </View>
       </SafeAreaView>
     </Modal>
@@ -208,5 +234,7 @@ const local = StyleSheet.create({
   route: { ...textStyles.label, color: colors.primary },
   notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, padding: spacing.md },
   error: { ...textStyles.bodySmall, color: colors.danger, textAlign: "center" },
+  link: { alignItems: "center", alignSelf: "center", justifyContent: "center", minHeight: touchTarget, paddingHorizontal: spacing.md },
+  linkText: { ...textStyles.caption, color: colors.muted, textDecorationLine: "underline" },
   disabled: { opacity: 0.5 },
 });
