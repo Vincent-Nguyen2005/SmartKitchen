@@ -5,6 +5,8 @@ import { Banknote, Camera, ImageOff, MapPin, Maximize2, MessageSquareText, Phone
 import MapFrame from "../../components/MapFrame";
 import ShipperMap from "./ShipperMap";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
+import { runDeliverFlow } from "./deliverFlow";
+import { pickDeliveryPhoto } from "../inventory/inventoryPhoto";
 import AuthImage from "../../components/AuthImage";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -32,7 +34,8 @@ type Props = {
 /**
  * One order for the shipper: map pin, address with "Chỉ đường" (device map app), receiver with "Gọi", note, a receipt
  * (quantity, unit price after discount with the original struck through, line total) and "Tổng tiền cần thu" = COD.
- * Actions: "Nhận đơn" (waiting), "Đã giao" with a confirm, "Không giao được" with a reason (mine, being delivered).
+ * Actions: "Nhận đơn" (waiting), "Đã giao" (without a photo yet: the camera first, the photo is uploaded, then the
+ * confirm with its thumbnail; see deliverFlow.ts), "Không giao được" with a reason (mine, being delivered).
  */
 export default function ShipperOrderDetail({ orderId, origin, accessToken, onClose, onChanged, acceptBlocked = false, onOpenOrder }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
@@ -81,10 +84,36 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
     }
   };
 
+  /** "Đã giao": camera → upload → "Xác nhận đã giao và thu …?" with the photo (deliverFlow.ts for every branch). */
   const deliver = async () => {
-    if (!order) return;
-    const ok = await confirm({ title: deliverConfirmTitle(order.codAmount), confirmLabel: "Đã giao", cancelLabel: "Chưa" });
-    if (ok) await run(() => api.deliver(order.id), "deliver", "history");
+    if (!order || busy) return;
+    const current = order;
+    setError(null);
+    await runDeliverFlow({
+      existingPhoto: current.deliveryPhoto ?? null,
+      hasPhoto: Boolean(current.hasDeliveryPhoto || current.deliveryPhoto),
+      capture: () => pickDeliveryPhoto("camera"),
+      upload: async (photo) => {
+        setBusy(true);
+        try { return (await api.uploadDeliveryPhoto(current.id, photo)).deliveryPhoto; } finally { setBusy(false); }
+      },
+      notify: (text) => setError(text),
+      onPhotoSaved: (photo) => {
+        setPhotoNotice(PHOTO_SAVED_TEXT);
+        setOrder((value) => (value ? { ...value, hasDeliveryPhoto: true, deliveryPhoto: photo } : value));
+        onChanged();
+      },
+      confirm: (photo) => confirm({
+        title: deliverConfirmTitle(current.codAmount),
+        confirmLabel: "Đã giao",
+        cancelLabel: "Chưa",
+        content: photo ? (
+          <AuthImage url={photo.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng vừa chụp" style={local.confirmPhoto}
+            fallback={<View style={[local.confirmPhoto, local.photoFallback]}><AppIcon icon={ImageOff} size="md" color={colors.muted} /></View>} />
+        ) : undefined,
+      }),
+      deliver: () => run(() => api.deliver(current.id), "deliver", "history"),
+    });
   };
   const fail = async () => {
     const text = failReasonText(reason, otherReason);
@@ -329,6 +358,7 @@ const local = StyleSheet.create({
   photoWrap: { alignSelf: "flex-start", marginBottom: spacing.sm, marginRight: spacing.sm },
   photoThumb: { borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, height: 140, overflow: "hidden", width: 140 },
   photoImage: { height: "100%", width: "100%" },
+  confirmPhoto: { alignSelf: "center", aspectRatio: 4 / 3, borderRadius: radius.sm, maxHeight: 220, overflow: "hidden", width: "100%" },
   photoFallback: { alignItems: "center", backgroundColor: colors.background, flex: 1, justifyContent: "center" },
   viewer: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.92)", flex: 1, justifyContent: "center" },
   viewerImage: { height: "80%", width: "100%" },
