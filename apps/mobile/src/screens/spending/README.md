@@ -13,7 +13,7 @@ The capture bar's third button (Chụp ảnh · QR gia đình · **Chi tiêu**) 
 2. **Month switcher:** ‹ Tháng 11/2026 › (44 px buttons; › is disabled on the current month, no future months).
 3. **Summary card:** "Tổng chi", the total in large bold VND ("1.250.000đ"), then "↑ 12% so với tháng 10" in the danger colour (more) or "↓ 5% …" in the success colour (less); hidden when the previous month was 0.
 4. **Theo nhóm:** one row per catalog group (top 6, then "Khác"): name left, amount · % right, a bar in the primary colour on a light track (relative to the largest group).
-5. **Đơn đã mua:** a virtualized list in one card: avatar, buyer name, "26/11 · 18:05 · 3 món", total right-aligned, thin inset dividers.
+5. **Đơn đã mua:** one card: avatar, buyer name, "26/11 · 18:05 · 3 món", total right-aligned, thin inset dividers. Up to 5 orders the card is as tall as its rows; with 6 or more it stays 5 rows tall and the list scrolls inside the card (no scrollbar; the month, Tổng chi and Theo nhóm stay put), with a soft fade at the bottom edge while more rows are below. The next 100 orders of the month load near the end of the card.
 6. **Detail sheet:** "Đơn 26/11 · 18:05", buyer · item count; each line has name and "1,5 kg × 25.500đ" (original price struck through when discounted) on the left and the line total on the right; "Tổng cộng" below a divider.
 
 ## States
