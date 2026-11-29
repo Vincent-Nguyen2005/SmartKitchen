@@ -14,7 +14,6 @@ import {
 } from "react-native";
 import { authErrorMessage } from "./authError";
 import { AppIcon, colors, typography } from "../../theme";
-import AppLogo from "../../components/AppLogo";
 
 type AuthNavigation = { navigate: (screen: "Login") => void };
 type Props = {
@@ -74,7 +73,6 @@ export default function RegisterScreen({
             <AppIcon icon={ArrowLeft} color="#2F6B5F" />
             <Text style={styles.backText}>Quay lại</Text>
           </Pressable>
-          <View style={styles.logo}><AppLogo size={64} /></View>
           <Text style={styles.title}>Đăng ký</Text>
           <TextInput
             onChangeText={setFullName}
@@ -181,8 +179,7 @@ const styles = StyleSheet.create({
   content: { alignSelf: "center", flexGrow: 1, maxWidth: 560, padding: 24, width: "100%" },
   backButton: { alignItems: "center", alignSelf: "flex-start", backgroundColor: "#FFFFFF", borderColor: "#DCE3DE", borderRadius: 12, borderWidth: 1, flexDirection: "row", gap: 8, minHeight: 44, paddingHorizontal: 12 },
   backText: { color: "#2F6B5F", fontSize: typography.bodySmall.fontSize, fontWeight: "700" },
-  logo: { marginBottom: 18, marginTop: 30 },
-  title: { ...typography.pageTitle, color: colors.text, marginBottom: 24 },
+  title: { ...typography.pageTitle, color: colors.text, marginBottom: 24, marginTop: 30 },
   input: {
     backgroundColor: "#FFFFFF",
     borderColor: "#DCE3DE",

@@ -14,8 +14,9 @@ import {
 import { ApiError } from "../../services/api";
 import { authErrorMessage } from "./authError";
 import { Eye, EyeOff } from "lucide-react-native";
-import { colors, typography } from "../../theme";
-import AppLogo from "../../components/AppLogo";
+import { typography } from "../../theme";
+import AuthBrandHeader from "./AuthBrandHeader";
+import { LOGIN_FORM_GAP } from "./authBrand";
 
 type AuthNavigation = { navigate: (screen: "Register") => void };
 type Props = {
@@ -61,10 +62,16 @@ export default function LoginScreen({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.container}
       >
+        {/*
+          Logo + wordmark + form are ONE group, placed at about 45 % of the space above the pinned "Đăng ký" footer (the
+          two spacers share the free height 9 : 11). On short screens the spacers shrink to nothing: the group starts at
+          the content padding (24 px) and never overlaps the footer; with the keyboard open the screen scrolls.
+        */}
         <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.spacerAbove} />
         <View>
-          <View style={styles.logo}><AppLogo size={64} /></View>
-          <Text style={styles.title}>Chào mừng trở lại</Text>
+          {/* No visible title: the brand block names the screen for screen readers ("Đăng nhập"). */}
+          <AuthBrandHeader variant="large" bottomGap={LOGIN_FORM_GAP} screenLabel="Đăng nhập" />
           <View style={styles.emailRow}>
             <TextInput
               accessibilityLabel="Tên email"
@@ -122,6 +129,7 @@ export default function LoginScreen({
             )}
           </Pressable>
         </View>
+        <View style={styles.spacerBelow} />
         <Pressable
           onPress={() => navigation?.navigate("Register")}
           style={styles.footer}
@@ -138,13 +146,16 @@ export default function LoginScreen({
 }
 
 const styles = StyleSheet.create({
-  forgotPassword: { alignSelf: "flex-end", color: "#2F6B5F", fontSize: typography.bodySmall.fontSize, fontWeight: "700", paddingVertical: 12 },
+  // 10 px from the password field, 20 px to the button (with the button's 10 px top margin); still a comfortable tap area.
+  forgotPassword: { alignSelf: "flex-end", color: "#2F6B5F", fontSize: typography.bodySmall.fontSize, fontWeight: "700", paddingBottom: 10, paddingTop: 10 },
   safeArea: { flex: 1, backgroundColor: "#F7F8F4" },
   container: { flex: 1 },
-  content: { flexGrow: 1, justifyContent: "space-between", maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
-  logo: { marginBottom: 18 },
-  // The subtitle's spacing moved here, so the form stays where it was.
-  title: { ...typography.pageTitle, color: colors.text, marginBottom: 28 },
+  content: { flexGrow: 1, maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
+  // The free height between the wordmark and the footer; the form is centred in it with at least LOGIN_FORM_GAP above
+  // and below (on short screens just those gaps; with the keyboard open the screen scrolls).
+  // Free height above / below the group, 9 : 11 (the group sits a little above the middle, about 45 %).
+  spacerAbove: { flexGrow: 9 },
+  spacerBelow: { flexGrow: 11 },
   emailRow: {
     alignItems: "center",
     backgroundColor: "#FFFFFF",
@@ -163,7 +174,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     flexDirection: "row",
-    marginBottom: 8,
+    marginBottom: 0,
   },
   passwordInput: { color: "#17211F", flex: 1, fontSize: typography.body.fontSize, padding: 16 },
   visibilityButton: { paddingHorizontal: 16, paddingVertical: 16 },
