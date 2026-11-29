@@ -15,6 +15,7 @@ import { ApiError } from "../../services/api";
 import { authErrorMessage } from "./authError";
 import { Eye, EyeOff } from "lucide-react-native";
 import { colors, typography } from "../../theme";
+import AppLogo from "../../components/AppLogo";
 
 type AuthNavigation = { navigate: (screen: "Register") => void };
 type Props = {
@@ -62,11 +63,8 @@ export default function LoginScreen({
       >
         <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View>
-          <Text style={styles.kicker}>SMARTKITCHEN</Text>
+          <View style={styles.logo}><AppLogo size={64} /></View>
           <Text style={styles.title}>Chào mừng trở lại</Text>
-          <Text style={styles.subtitle}>
-            Đăng nhập để quản lý căn bếp của gia đình.
-          </Text>
           <View style={styles.emailRow}>
             <TextInput
               accessibilityLabel="Tên email"
@@ -144,20 +142,9 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "#F7F8F4" },
   container: { flex: 1 },
   content: { flexGrow: 1, justifyContent: "space-between", maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
-  kicker: {
-    color: "#2F6B5F",
-    fontSize: typography.caption.fontSize,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-    marginBottom: 18,
-  },
-  title: { ...typography.pageTitle, color: colors.text, marginBottom: 8 },
-  subtitle: {
-    color: "#68736F",
-    fontSize: typography.body.fontSize,
-    lineHeight: 24,
-    marginBottom: 28,
-  },
+  logo: { marginBottom: 18 },
+  // The subtitle's spacing moved here, so the form stays where it was.
+  title: { ...typography.pageTitle, color: colors.text, marginBottom: 28 },
   emailRow: {
     alignItems: "center",
     backgroundColor: "#FFFFFF",
