@@ -264,7 +264,7 @@ services:
       # Browser origins allowed to call the API, comma-separated (native apps send no Origin): the web app via the ngrok
       # domain and the Expo web dev server. Never "*" (the gateway ignores a wildcard). Local Expo dev origins
       # (http://localhost:<port >= 8081>) are always allowed. Override with CORS_ORIGINS in .env.
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://jolliness-jackal-twilight.ngrok-free.dev,http://localhost:8081,http://127.0.0.1:8081}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://baking-onlooker-swinger.ngrok-free.dev,http://localhost:8081,http://127.0.0.1:8081}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
     # Only the gateway is published, on the loopback interface (ngrok / cloudflared forward localhost:4000).
     ports: ["127.0.0.1:4000:4000"]

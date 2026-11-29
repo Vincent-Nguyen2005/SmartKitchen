@@ -71,7 +71,7 @@ Full documentation (architecture, gateway, notification and admin services, trou
 
 The health script asks the gateway (`http://localhost:4000/health` and `/api/health`, which checks every service over the compose network) and exits non-zero unless the gateway and all eleven services are up.
 
-Only the gateway is published on the host, bound to `127.0.0.1:4000`; ngrok / cloudflared forward that port. Databases and services have no host ports. Use `docker compose -p smartkitchen exec <name>-db psql -U postgres -d <name>_db` for a database shell. The database password comes from `POSTGRES_PASSWORD` in `.env` (required); to rotate it, see [docs/ops/rotate-db-passwords.md](docs/ops/rotate-db-passwords.md).
+Only the gateway is published on the host, bound to `127.0.0.1:4000`; ngrok / cloudflared forward that port. Start ngrok with `ngrok http 127.0.0.1:4000 --url=https://baking-onlooker-swinger.ngrok-free.dev` (the shared default domain): not `4000` or `localhost:4000`, which can resolve to IPv6 `::1` where nothing listens (502 `ERR_NGROK_8012`). Databases and services have no host ports. Use `docker compose -p smartkitchen exec <name>-db psql -U postgres -d <name>_db` for a database shell. The database password comes from `POSTGRES_PASSWORD` in `.env` (required); to rotate it, see [docs/ops/rotate-db-passwords.md](docs/ops/rotate-db-passwords.md).
 
 ## Development
 
