@@ -14,8 +14,9 @@ import {
 import { ApiError } from "../../services/api";
 import { authErrorMessage } from "./authError";
 import { Eye, EyeOff } from "lucide-react-native";
-import { colors, typography } from "../../theme";
+import { typography } from "../../theme";
 import AuthBrandHeader from "./AuthBrandHeader";
+import { LOGIN_FORM_GAP } from "./authBrand";
 
 type AuthNavigation = { navigate: (screen: "Register") => void };
 type Props = {
@@ -64,8 +65,8 @@ export default function LoginScreen({
         <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* Brand, title and form centred in the space above the pinned "Đăng ký" footer (scrolls with the keyboard open). */}
         <View style={styles.main}>
-          <AuthBrandHeader variant="large" />
-          <Text style={styles.title}>Chào mừng trở lại</Text>
+          {/* No visible title: the brand block names the screen for screen readers ("Đăng nhập"). */}
+          <AuthBrandHeader variant="large" bottomGap={LOGIN_FORM_GAP} screenLabel="Đăng nhập" />
           <View style={styles.emailRow}>
             <TextInput
               accessibilityLabel="Tên email"
@@ -145,7 +146,6 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
   // Takes the free height and centres the group in it; with the keyboard open there is none, and the screen scrolls.
   main: { flexGrow: 1, justifyContent: "center", paddingVertical: 12 },
-  title: { ...typography.pageTitle, color: colors.text, marginBottom: 28, textAlign: "center" },
   emailRow: {
     alignItems: "center",
     backgroundColor: "#FFFFFF",
