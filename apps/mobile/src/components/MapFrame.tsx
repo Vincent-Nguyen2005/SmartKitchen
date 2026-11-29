@@ -1,21 +1,23 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { WebView } from "react-native-webview";
 import { pinFromFrameEvent } from "../screens/shopping-cart/orders";
 import { GATEWAY_BASE_URL } from "../services/api";
-import { mapPageBaseUrl, parseTileMessage } from "../services/mapTiles";
+import { finalizeMapPage, isTileDiagnostic, MAP_WEBVIEW_USER_AGENT, mapPageBaseUrl, parseTileMessage } from "../services/mapTiles";
 
-/**
- * The phone page's base URL (the app's gateway origin): tile requests then carry a Referer naming this app, which the
- * OpenStreetMap tile servers require (services/mapTiles.ts). Without it the page has no origin and gets blocked tiles.
- */
+/** The phone page's base URL: the gateway origin, the same origin as its tiles (the gateway's tile proxy). */
 const PAGE_BASE_URL = mapPageBaseUrl(GATEWAY_BASE_URL) ?? undefined;
+const DEV = typeof __DEV__ !== "undefined" && __DEV__;
 
-/** The page's tile statistics: never handed to the screens; a failure is logged (development builds). */
+/** The page's tile statistics and (development) diagnostics: never handed to the screens, logged in Metro. */
 const handledTileMessage = (data: unknown): boolean => {
+  if (isTileDiagnostic(data)) {
+    if (DEV) console.warn(`[MapFrame] ${data}`);
+    return true;
+  }
   const stats = parseTileMessage(data);
   if (!stats) return false;
-  if (stats.errors > 0 && typeof __DEV__ !== "undefined" && __DEV__) console.warn(`[MapFrame] map tiles: ${stats.loaded} loaded, ${stats.errors} failed`);
+  if (stats.errors > 0 && DEV) console.warn(`[MapFrame] map tiles: ${stats.loaded} loaded, ${stats.errors} failed`);
   return true;
 };
 
@@ -33,13 +35,15 @@ type Props = {
 export type MapFrameHandle = { postMessage: (data: string) => void };
 
 /**
- * A Leaflet / OpenStreetMap page (built with services/mapTiles.ts). Phones: react-native-webview, loaded with the
- * gateway origin as base URL (tile Referer). Web: the same page in an iframe (react-native-webview is native-only; a
- * srcdoc page sends the app's origin as Referer); messages go both ways with window.postMessage. `interactive` false lets taps fall through to a
+ * A Leaflet / OpenStreetMap page (built with services/mapTiles.ts; tiles through the gateway's /api/map-tiles proxy).
+ * Phones: react-native-webview, loaded with the gateway origin as base URL and a non-browser User-Agent. Web: the same
+ * page in an iframe (react-native-webview is native-only); messages go both ways with window.postMessage. `interactive` false lets taps fall through to a
  * parent Pressable (the small map in an order).
  */
 const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, style, interactive = true, accessibilityLabel, onMessage, acceptMessage }, ref) {
   const webView = useRef<WebView<{}>>(null);
+  // Tiles from the gateway's proxy (services/mapTiles.ts); diagnostics only in development builds.
+  const page = useMemo(() => finalizeMapPage(html, { apiBaseUrl: GATEWAY_BASE_URL, diagnostics: DEV }), [html]);
   const iframe = useRef<{ contentWindow: { postMessage: (data: string, origin: string) => void } | null } | null>(null);
   useImperativeHandle(ref, () => ({
     postMessage: (data: string) => {
@@ -50,11 +54,12 @@ const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, sty
 
   // Web: listen to the iframe's messages (sandboxed page: origin "null", so the source window is what is checked).
   useEffect(() => {
-    if (Platform.OS !== "web" || !onMessage) return undefined;
+    if (Platform.OS !== "web") return undefined;
     const target = globalThis as unknown as { addEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => void; removeEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => void };
     const listener = (event: { source: unknown; data: unknown }) => {
       const own = iframe.current?.contentWindow ?? null;
       if (own && event.source === own && handledTileMessage(event.data)) return;
+      if (!onMessage) return;
       if (acceptMessage) {
         if (own && event.source === own && typeof event.data === "string" && acceptMessage(event.data)) onMessage(event.data);
         return;
@@ -70,7 +75,7 @@ const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, sty
       <View style={[local.frame, style]} pointerEvents={interactive ? "auto" : "none"} accessibilityLabel={accessibilityLabel}>
         {React.createElement("iframe", {
           ref: iframe,
-          srcDoc: html,
+          srcDoc: page,
           title: accessibilityLabel ?? "Bản đồ",
           style: { border: 0, height: "100%", width: "100%", pointerEvents: interactive ? "auto" : "none" },
           sandbox: "allow-scripts",
@@ -83,7 +88,9 @@ const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, sty
       <WebView
         ref={webView}
         originWhitelist={["*"]}
-        source={PAGE_BASE_URL ? { html, baseUrl: PAGE_BASE_URL } : { html }}
+        source={PAGE_BASE_URL ? { html: page, baseUrl: PAGE_BASE_URL } : { html: page }}
+        // Not a browser User-Agent: a free ngrok tunnel then serves the tiles, not its HTML "browser warning" page.
+        userAgent={MAP_WEBVIEW_USER_AGENT}
         scrollEnabled={interactive}
         onMessage={(event) => { const data = event.nativeEvent.data; if (!handledTileMessage(data)) onMessage?.(data); }}
         javaScriptEnabled

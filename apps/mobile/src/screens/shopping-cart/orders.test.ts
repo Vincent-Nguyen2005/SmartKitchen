@@ -37,7 +37,7 @@ test("order time in Vietnam time", () => {
 test("map page: only numeric coordinates go in; only coordinate pairs come out", () => {
   const html = mapPickerHtml({ latitude: 10.7769, longitude: 106.7009 });
   assert.match(html, /setView\(\[10\.776900, 106\.700900\], 17\)/);
-  assert.match(html, /tile\.openstreetmap\.org/);
+  assert.ok(html.includes("L.tileLayer('__SK_TILE_URL__'")); // the gateway tile proxy, filled in by MapFrame (services/mapTiles.ts)
   assert.deepEqual(parsePinMessage('{"latitude":10.5,"longitude":106.2}'), { latitude: 10.5, longitude: 106.2 });
   assert.equal(parsePinMessage('{"latitude":"x"}'), null);
   assert.equal(parsePinMessage("not json"), null);

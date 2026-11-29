@@ -12,6 +12,7 @@ import { performanceConfig } from "./config/performance";
 import { responseCache } from "./middleware/cache";
 import { createAuthRateLimiter, createGlobalRateLimiter } from "./middleware/rate-limit";
 import { createAuthenticate, resolveJwtSecret } from "./middleware/authenticate";
+import { createMapTileRouter, defaultTileStore, type TileStore } from "./map-tiles";
 
 const serviceHealthTimeoutMs = 2000;
 
@@ -147,7 +148,7 @@ const createServiceProxy = (route: (typeof gatewayRoutes)[number]) => createProx
   },
 });
 
-type AppOptions = { jwtSecret?: string | null };
+type AppOptions = { jwtSecret?: string | null; mapTiles?: TileStore };
 
 export const createApp = (options: AppOptions = {}): express.Express => {
   const app = express();
@@ -192,6 +193,10 @@ export const createApp = (options: AppOptions = {}): express.Express => {
     });
   });
 
+  // Map tiles (QA / shipper map fix): public images, own per-IP limit, before the API's limit and authentication.
+  app.use("/api/map-tiles", createMapTileRouter(options.mapTiles ?? defaultTileStore(), {
+    rateLimitMax: Number(process.env.MAP_TILE_RATE_LIMIT_MAX) > 0 ? Number(process.env.MAP_TILE_RATE_LIMIT_MAX) : 600,
+  }));
   app.use("/api", createGlobalRateLimiter(jwtSecret));
   app.use("/api/auth", createAuthRateLimiter());
   // Runs before authentication so anonymous probes are blocked too. Uses the raw URL, not req.path,
