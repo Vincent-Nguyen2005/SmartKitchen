@@ -121,21 +121,35 @@ export const SMS_MESSAGE = "Shipper SmartKitchen đang giao đơn hàng của b�
 export const smsUrl = (phone: string, platform: string): string =>
   `sms:${phone.replace(/[^\d+]/g, "")}${platform === "ios" ? "&" : "?"}body=${encodeURIComponent(SMS_MESSAGE)}`;
 
+/** One contact button: "Gọi" (tel:) or "Nhắn tin" (sms: with SMS_MESSAGE). */
+export type ContactAction = { kind: "call" | "sms"; label: "Gọi" | "Nhắn tin"; accessibilityLabel: string; url: string; failure: string };
 /**
- * Links that open the device's map app with directions, in order of preference: the native scheme (Android geo:,
- * iOS Apple Maps), then Google Maps on the web. Without coordinates, a search for the address.
+ * The two contact buttons, the same in the order detail and on Đang giao cards (ContactButtons.tsx): "Gọi <tên>" and
+ * "Nhắn tin cho <tên>" as accessibility labels. None without a phone number.
  */
-export const directionsUrls = (order: Pick<ShipperOrder, "latitude" | "longitude" | "deliveryAddress">, platform: "ios" | "android" | "web" | string): string[] => {
-  if (order.latitude !== null && order.longitude !== null) {
-    const point = `${order.latitude},${order.longitude}`;
-    const web = `https://www.google.com/maps/dir/?api=1&destination=${point}`;
-    if (platform === "android") return [`geo:${point}?q=${point}`, web];
-    if (platform === "ios") return [`maps://?daddr=${point}`, web];
-    return [web];
-  }
-  const query = encodeURIComponent(order.deliveryAddress ?? "");
-  return [`https://www.google.com/maps/search/?api=1&query=${query}`];
+export const contactActions = (order: Pick<ShipperOrder, "receiverName" | "receiverPhone">, platform: string): ContactAction[] => {
+  const phone = order.receiverPhone?.trim();
+  if (!phone) return [];
+  const name = order.receiverName?.trim() || "người nhận";
+  return [
+    { kind: "call", label: "Gọi", accessibilityLabel: `Gọi ${name}`, url: telUrl(phone), failure: "Không mở được ứng dụng gọi điện." },
+    { kind: "sms", label: "Nhắn tin", accessibilityLabel: `Nhắn tin cho ${name}`, url: smsUrl(phone, platform), failure: "Không mở được ứng dụng tin nhắn." },
+  ];
 };
+/**
+ * A contact button press: opens the link only. Inside a tappable card the press stops here (web: the click does not
+ * reach the card), so the order detail never opens; a failure goes to onFailed.
+ */
+export const pressContact = async (
+  event: { stopPropagation?: () => void } | undefined,
+  action: Pick<ContactAction, "url" | "failure">,
+  open: (url: string) => Promise<unknown>,
+  onFailed?: (message: string) => void,
+): Promise<void> => {
+  event?.stopPropagation?.();
+  try { await open(action.url); } catch { onFailed?.(action.failure); }
+};
+
 
 /** Small read-only map with one pin (Leaflet + shared OpenStreetMap tiles, services/mapTiles.ts; numbers only are put into the page). */
 export const mapViewHtml = (latitude: number, longitude: number): string => {

@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Banknote, Camera, ImageOff, MapPin, Maximize2, MessageSquareText, Phone, StickyNote, User, X } from "lucide-react-native";
+import { Banknote, Camera, ImageOff, MapPin, Maximize2, StickyNote, User, X } from "lucide-react-native";
 import MapFrame from "../../components/MapFrame";
 import ShipperMap from "./ShipperMap";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
+import ContactButtons from "./ContactButtons";
+import { runDeliverFlow } from "./deliverFlow";
+import { pickDeliveryPhoto } from "../inventory/inventoryPhoto";
 import AuthImage from "../../components/AuthImage";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { discountText } from "../shopping-cart/checkoutSummary";
 import {
-  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, distanceText, FAIL_REASONS, failReasonText, focusFromOrder, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoSection, placedText, smsUrl, telUrl,
+  ACCEPT_BLOCKED_TEXT, deliverConfirmTitle, distanceText, FAIL_REASONS, failReasonText, focusFromOrder, itemCountText, lineQuantity, mapViewHtml, PHOTO_SAVED_TEXT, photoSection, placedText,
   type FailReason, type ShipperOrder, type ShipperScope,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -30,9 +33,10 @@ type Props = {
 };
 
 /**
- * One order for the shipper: map pin, address with "Chỉ đường" (device map app), receiver with "Gọi", note, a receipt
+ * One order for the shipper: map pin, address, receiver with "Gọi" / "Nhắn tin" (ContactButtons), note, a receipt
  * (quantity, unit price after discount with the original struck through, line total) and "Tổng tiền cần thu" = COD.
- * Actions: "Nhận đơn" (waiting), "Đã giao" with a confirm, "Không giao được" with a reason (mine, being delivered).
+ * Actions: "Nhận đơn" (waiting), "Đã giao" (without a photo yet: the camera first, the photo is uploaded, then the
+ * confirm with its thumbnail; see deliverFlow.ts), "Không giao được" with a reason (mine, being delivered).
  */
 export default function ShipperOrderDetail({ orderId, origin, accessToken, onClose, onChanged, acceptBlocked = false, onOpenOrder }: Props): React.JSX.Element {
   const api = useMemo(() => shipperApi(accessToken), [accessToken]);
@@ -81,20 +85,42 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
     }
   };
 
+  /** "Đã giao": camera → upload → "Xác nhận đã giao và thu …?" with the photo (deliverFlow.ts for every branch). */
   const deliver = async () => {
-    if (!order) return;
-    const ok = await confirm({ title: deliverConfirmTitle(order.codAmount), confirmLabel: "Đã giao", cancelLabel: "Chưa" });
-    if (ok) await run(() => api.deliver(order.id), "deliver", "history");
+    if (!order || busy) return;
+    const current = order;
+    setError(null);
+    await runDeliverFlow({
+      existingPhoto: current.deliveryPhoto ?? null,
+      hasPhoto: Boolean(current.hasDeliveryPhoto || current.deliveryPhoto),
+      capture: () => pickDeliveryPhoto("camera"),
+      upload: async (photo) => {
+        setBusy(true);
+        try { return (await api.uploadDeliveryPhoto(current.id, photo)).deliveryPhoto; } finally { setBusy(false); }
+      },
+      notify: (text) => setError(text),
+      onPhotoSaved: (photo) => {
+        setPhotoNotice(PHOTO_SAVED_TEXT);
+        setOrder((value) => (value ? { ...value, hasDeliveryPhoto: true, deliveryPhoto: photo } : value));
+        onChanged();
+      },
+      confirm: (photo) => confirm({
+        title: deliverConfirmTitle(current.codAmount),
+        confirmLabel: "Đã giao",
+        cancelLabel: "Chưa",
+        content: photo ? (
+          <AuthImage url={photo.url} accessToken={accessToken} accessibilityLabel="Ảnh giao hàng vừa chụp" style={local.confirmPhoto}
+            fallback={<View style={[local.confirmPhoto, local.photoFallback]}><AppIcon icon={ImageOff} size="md" color={colors.muted} /></View>} />
+        ) : undefined,
+      }),
+      deliver: () => run(() => api.deliver(current.id), "deliver", "history"),
+    });
   };
   const fail = async () => {
     const text = failReasonText(reason, otherReason);
     if (!order || !text) return;
     setFailOpen(false);
     await run(() => api.fail(order.id, text), "fail", "history");
-  };
-  /** Calls and SMS open the phone's own apps (one tap; no in-app calling). */
-  const contact = async (url: string, failure: string) => {
-    try { await Linking.openURL(url); } catch { setError(failure); }
   };
   const hasPoint = order?.latitude !== null && order?.latitude !== undefined && order?.longitude !== null && order?.longitude !== undefined;
   const distance = distanceText(order?.distanceKm ?? null);
@@ -140,18 +166,8 @@ export default function ShipperOrderDetail({ orderId, origin, accessToken, onClo
                     {order.receiverPhone ? <Text style={local.meta}>{order.receiverPhone}</Text> : null}
                   </View>
                 </View>
-                {order.receiverPhone ? (
-                  <View style={local.contactRow}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void contact(telUrl(order.receiverPhone as string), "Không mở được ứng dụng gọi điện.")} style={({ pressed }) => [local.call, pressed && local.pressed]}>
-                      <AppIcon icon={Phone} size="md" color={colors.primaryText} />
-                      <Text style={local.callText}>Gọi</Text>
-                    </Pressable>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Nhắn tin cho ${order.receiverName ?? "người nhận"}`} onPress={() => void contact(smsUrl(order.receiverPhone as string, Platform.OS), "Không mở được ứng dụng tin nhắn.")} style={({ pressed }) => [local.sms, pressed && local.pressed]}>
-                      <AppIcon icon={MessageSquareText} size="md" color={colors.primary} />
-                      <Text style={local.smsText}>Nhắn tin</Text>
-                    </Pressable>
-                  </View>
-                ) : null}
+                {/* Calls and SMS open the phone's own apps (one tap; no in-app calling). */}
+                <ContactButtons order={order} onFailed={setError} />
                 {order.note ? (
                   <View style={[local.row, local.noteRow]}>
                     <AppIcon icon={StickyNote} size="sm" color={colors.warning} />
@@ -318,7 +334,6 @@ const local = StyleSheet.create({
   secondary: { alignItems: "center", alignSelf: "flex-start", borderColor: colors.primary, borderRadius: radius.sm, borderWidth: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: touchTarget, paddingHorizontal: spacing.lg },
   secondaryWide: { alignItems: "center", borderColor: colors.border, borderRadius: radius.sm, borderWidth: 1, flex: 1, justifyContent: "center", minHeight: touchTarget },
   secondaryText: { ...textStyles.labelSmall, color: colors.primary },
-  contactRow: { flexDirection: "row", gap: spacing.sm },
   call: { alignItems: "center", backgroundColor: colors.success, borderRadius: radius.sm, flex: 2, flexDirection: "row", gap: spacing.sm, justifyContent: "center", minHeight: 52 },
   callText: { ...textStyles.label, color: colors.primaryText },
   sms: { alignItems: "center", borderColor: colors.primary, borderRadius: radius.sm, borderWidth: 1, flex: 1, flexDirection: "row", gap: spacing.xs, justifyContent: "center", minHeight: 52 },
@@ -329,6 +344,7 @@ const local = StyleSheet.create({
   photoWrap: { alignSelf: "flex-start", marginBottom: spacing.sm, marginRight: spacing.sm },
   photoThumb: { borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, height: 140, overflow: "hidden", width: 140 },
   photoImage: { height: "100%", width: "100%" },
+  confirmPhoto: { alignSelf: "center", aspectRatio: 4 / 3, borderRadius: radius.sm, maxHeight: 220, overflow: "hidden", width: "100%" },
   photoFallback: { alignItems: "center", backgroundColor: colors.background, flex: 1, justifyContent: "center" },
   viewer: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.92)", flex: 1, justifyContent: "center" },
   viewerImage: { height: "80%", width: "100%" },
