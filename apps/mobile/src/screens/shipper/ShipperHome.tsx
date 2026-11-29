@@ -12,8 +12,8 @@ import ShipperCash from "./ShipperCash";
 import ShipperProfileSheet from "./ShipperProfileSheet";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
 import {
-  ACCEPT_BLOCKED_TEXT, acceptBlocked, codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
-  type ShipperBarKey, type ShipperOrder, type ShipperScope, type ShipperTopTab,
+  ACCEPT_BLOCKED_TEXT, acceptBlocked, barMapFocus, codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
+  type MapFocus, type ShipperBarKey, type ShipperOrder, type ShipperScope, type ShipperTopTab,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
 import { positionOnce } from "../../services/location";
@@ -43,6 +43,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [mapFocus, setMapFocus] = useState<MapFocus | null>(null);
   const [cashOpen, setCashOpen] = useState(false);
   const [photoOrder, setPhotoOrder] = useState<ShipperOrder | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -87,7 +88,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
   /** Bottom bar. Chụp ảnh: straight to my active order's photo sheet (one active delivery at a time). */
   const onBar = async (key: ShipperBarKey) => {
     setNotice(null);
-    if (key === "map") { setMapOpen(true); return; }
+    if (key === "map") { setMapFocus(barMapFocus(lists.mine)); setMapOpen(true); return; }
     if (key === "cash") { setCashOpen(true); return; }
     let mine = lists.mine;
     try {
@@ -149,6 +150,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         accessToken={accessToken}
         onClose={() => setOpenedId(null)}
         acceptBlocked={blocked}
+        onOpenOrder={(id) => setOpenedId(id)}
         onChanged={(next) => {
           // The order moved between tabs: refresh what the shipper sees now and where it went (and my active order).
           void load(scope, "silent");
@@ -160,6 +162,8 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
       <ShipperMap
         visible={mapOpen}
         accessToken={accessToken}
+        // Opened on my active delivery when there is one, else the overview.
+        focus={mapFocus}
         onClose={() => setMapOpen(false)}
         // Close the map first: one full-screen modal at a time.
         onOpenOrder={(id) => { setMapOpen(false); setTimeout(() => setOpenedId(id), 350); }}

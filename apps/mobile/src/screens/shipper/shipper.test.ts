@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { codText, deliverConfirmTitle, directionsUrls, distanceText, failReasonText, lineQuantity, loadRoute, mapViewHtml, osrmUrl, parseOsrm, placedText, routeMapHtml, routeSummary, SHIPPER_TABS, shortAddress, straightRoute, telUrl } from "./shipper";
+import { codText, deliverConfirmTitle, directionsUrls, distanceText, failReasonText, lineQuantity, loadRoute, mapViewHtml, osrmUrl, parseOsrm, placedText, routeSummary, SHIPPER_TABS, shortAddress, straightRoute, telUrl, pinsMapHtml } from "./shipper";
 
 test("tabs and money texts", () => {
   assert.deepEqual(SHIPPER_TABS.map((tab) => tab.label), ["Đơn chờ", "Đang giao", "Lịch sử"]);
@@ -55,8 +55,10 @@ test("route: OSRM URL in lng,lat order; parsed route; straight-line fallback on 
     assert.equal(fallback.coordinates.length, 2);
     assert.match(routeSummary(fallback), /^Đường thẳng 4,7 km$/);
   }
-  const html = routeMapHtml(customer, shipperAt, straightRoute(shipperAt, customer));
+  // Drawn on the shipper map (the only full-screen map): the straight fallback is a dashed line.
+  const pin = { id: "o1", kind: "mine" as const, deliveryAddress: null, latitude: customer.latitude, longitude: customer.longitude, codAmount: 0, distanceKm: null };
+  const html = pinsMapHtml([pin], shipperAt, straightRoute(shipperAt, customer));
   assert.match(html, /L\.polyline\(\[\[10\.762600,106\.660200\],\[10\.776900,106\.700900\]\]/);
-  assert.match(html, /dashArray/); // the straight fallback is dashed
-  assert.doesNotMatch(routeMapHtml(customer, null, null), /polyline/);
+  assert.match(html, /dashArray/);
+  assert.doesNotMatch(pinsMapHtml([pin], null, null), /polyline/);
 });

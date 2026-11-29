@@ -147,8 +147,8 @@ ${mapPageEnd()}`;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
-// Route map (full screen): customer pin, shipper position, the road route from the public OSRM demo server
-// (router.project-osrm.org, driving profile; for development / demo use only), or a straight line when routing fails.
+// Routes for the shipper map (ShipperMap): the road route from the public OSRM demo server (router.project-osrm.org,
+// driving profile; for development / demo use only), or a straight line when routing fails.
 
 export type Point = { latitude: number; longitude: number };
 export type Route = { coordinates: Array<[number, number]>; distanceM: number; durationS: number | null; straight: boolean };
@@ -196,20 +196,6 @@ export const routeSummary = (route: Route): string => {
   const km = route.distanceM < 1000 ? `${Math.round(route.distanceM / 10) * 10} m` : `${(Math.round(route.distanceM / 100) / 10).toString().replace(".", ",")} km`;
   if (route.straight || route.durationS === null) return `Đường thẳng ${km}`;
   return `${km} · ${Math.max(1, Math.round(route.durationS / 60))} phút`;
-};
-
-/** Leaflet page: customer pin, shipper dot, route line, fitted to both. Only numbers go into the page. */
-export const routeMapHtml = (customer: Point, shipper: Point | null, route: Route | null): string => {
-  const num = (value: number) => Number(value).toFixed(6);
-  const line = (route?.coordinates ?? []).map(([lat, lng]) => `[${num(lat)},${num(lng)}]`).join(",");
-  return `${mapPageStart()}var map = L.map('map', { zoomControl: true });
-${tileLayerScript()}var customer = L.marker([${num(customer.latitude)}, ${num(customer.longitude)}]).addTo(map).bindTooltip('Khách', { permanent: false });
-var bounds = [[${num(customer.latitude)}, ${num(customer.longitude)}]];
-${shipper ? `L.circleMarker([${num(shipper.latitude)}, ${num(shipper.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '#2F6B5F', fillOpacity: 1 }).addTo(map).bindTooltip('Bạn');
-bounds.push([${num(shipper.latitude)}, ${num(shipper.longitude)}]);` : ""}
-${line ? `L.polyline([${line}], { color: '#2F6B5F', weight: 5, opacity: 0.85${route?.straight ? ", dashArray: '8 8'" : ""} }).addTo(map);` : ""}
-if (bounds.length > 1) map.fitBounds(bounds, { padding: [48, 48] }); else map.setView(bounds[0], 16);
-${mapPageEnd()}`;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -274,7 +260,7 @@ export const deliveredCountText = (count: number | null): string => (count === n
 // Bản đồ ---------------------------------------------------------------------------------------------------------
 export type MapPin = { id: string; kind: "mine" | "pending"; deliveryAddress: string | null; latitude: number; longitude: number; codAmount: number; distanceKm: number | null };
 /** Pin colours: my active delivery in the theme colour (larger, highlighted), waiting orders grey; my position blue. */
-export const PIN_COLORS = { mine: "#2F6B5F", pending: "#8A8F98", me: "#2F80ED" } as const;
+export const PIN_COLORS = { mine: "#2F6B5F", pending: "#8A8F98", me: "#2F80ED", focus: "#17211F" } as const;
 /** My SHIPPING order that has no position: shown as a notice with the address and "Gọi" (never silently missing). */
 export type UnlocatedOrder = { id: string; deliveryAddress: string | null; receiverName: string | null; receiverPhone: string | null; codAmount: number };
 export const UNLOCATED_ACTIVE_TEXT = "Đơn đang giao chưa có vị trí trên bản đồ";
@@ -291,6 +277,55 @@ export const mapFitPoints = (pins: readonly MapPin[], me: Point | null): Point[]
 };
 /** "Đến đơn đang giao: 3,2 km · 12 phút" (road route) or the straight-line fallback. */
 export const activeRouteText = (route: Route): string => `Đến đơn đang giao: ${routeSummary(route)}`;
+
+/**
+ * The order the shipper map is opened on: from the order detail (tap on its small map) or, from the bottom bar, my
+ * active delivery. ShipperMap is the only full-screen map for shippers.
+ */
+export type MapFocus = Pick<ShipperOrder, "id" | "status" | "latitude" | "longitude" | "deliveryAddress" | "codAmount" | "distanceKm">;
+export const focusFromOrder = (order: MapFocus): MapFocus => ({
+  id: order.id, status: order.status, latitude: order.latitude, longitude: order.longitude,
+  deliveryAddress: order.deliveryAddress, codAmount: order.codAmount, distanceKm: order.distanceKm,
+});
+
+/**
+ * What the map shows:
+ * - "active": the focused order is my delivery (SHIPPING): highlighted pin, route from me with distance and ETA;
+ * - "pending": a waiting order: highlighted pin, its card open ("Nhận đơn", disabled while I deliver another order),
+ *   route / straight distance from me;
+ * - "other": a finished order (history): its pin only, no route;
+ * - "overview": no focus (or a focused order without a position): every pin, the route to my active delivery.
+ * The focused order's pin is added when the server's list does not have it (a waiting order outside "nearby"); when
+ * the list has it, the list's kind wins (an order I just accepted becomes "mine"). `fit`: the focused order and me;
+ * in the overview mapFitPoints.
+ */
+export type FocusPlan = { pins: MapPin[]; focusIndex: number | null; mode: "active" | "pending" | "other" | "overview"; routeTo: Point | null; fit: Point[] };
+export const focusPlan = (focus: MapFocus | null, serverPins: readonly MapPin[], me: Point | null): FocusPlan => {
+  const overview = (): FocusPlan => {
+    const active = activePin(serverPins);
+    return { pins: [...serverPins], focusIndex: null, mode: "overview", routeTo: active ? { latitude: active.latitude, longitude: active.longitude } : null, fit: mapFitPoints(serverPins, me) };
+  };
+  if (!focus || focus.latitude === null || focus.longitude === null) return overview();
+  const point = { latitude: focus.latitude, longitude: focus.longitude };
+  let pins = [...serverPins];
+  let focusIndex = pins.findIndex((pin) => pin.id === focus.id);
+  if (focusIndex < 0 && (focus.status === "SHIPPING" || focus.status === "PENDING")) {
+    pins = [...pins, { id: focus.id, kind: focus.status === "SHIPPING" ? "mine" : "pending", deliveryAddress: focus.deliveryAddress, latitude: point.latitude, longitude: point.longitude, codAmount: focus.codAmount, distanceKm: focus.distanceKm }];
+    focusIndex = pins.length - 1;
+  }
+  const fit = me ? [point, me] : [point];
+  if (focusIndex < 0) return { pins, focusIndex: null, mode: "other", routeTo: null, fit };
+  const mode = pins[focusIndex].kind === "mine" ? "active" : "pending";
+  return { pins, focusIndex, mode, routeTo: point, fit };
+};
+/** Bottom-bar "Bản đồ": opened on my active delivery when there is one, else the overview (null). */
+export const barMapFocus = (mine: readonly ShipperOrder[] | undefined): MapFocus | null => {
+  const active = activeOrder(mine);
+  return active ? focusFromOrder(active) : null;
+};
+/** The route line's text: to my active delivery (with ETA) or to the waiting order I am looking at. */
+export const focusRouteText = (mode: FocusPlan["mode"], route: Route): string =>
+  mode === "pending" ? `Đến đơn này: ${routeSummary(route)}` : activeRouteText(route);
 /** The small card for a tapped pin: address, COD amount, distance; "Nhận đơn" only for waiting orders. */
 export const pinCard = (pin: MapPin): { title: string; cod: string; distance: string | null; canAccept: boolean; badge: string } => ({
   title: pin.deliveryAddress?.trim() || "Chưa có địa chỉ",
@@ -310,14 +345,15 @@ export const pinIndexFrom = (data: string, count: number): number | null => {
 /**
  * Leaflet page: waiting orders (grey), my active delivery (larger, theme colour, with a halo, drawn on top), my blue
  * dot (only with a position) and the route from me to the active delivery (dashed for the straight-line fallback).
- * Fitted to mapFitPoints. A tap posts "pin:<index>". Only numbers and fixed colours go into the page (no addresses).
+ * With a focus (focusPlan): a dark ring around the focused order's pin, fitted to it and me. Else fitted to mapFitPoints. A tap posts "pin:<index>". Only numbers and fixed colours go into the page (no addresses).
  */
-export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null, route: Route | null = null): string => {
+export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null, route: Route | null = null, focus: { index: number | null; fit: Point[] } | null = null): string => {
   const num = (value: number) => Number(value).toFixed(6);
   // Waiting pins first, the active one last so it is drawn on top.
   const order = pins.map((pin, index) => ({ pin, index })).sort((left, right) => Number(left.pin.kind === "mine") - Number(right.pin.kind === "mine"));
   const markers = order.map(({ pin, index }) => `[${num(pin.latitude)},${num(pin.longitude)},${index},${pin.kind === "mine" ? 1 : 0}]`).join(",");
-  const fit = mapFitPoints(pins, me).map((point) => `[${num(point.latitude)},${num(point.longitude)}]`).join(",");
+  const fit = (focus ? focus.fit : mapFitPoints(pins, me)).map((point) => `[${num(point.latitude)},${num(point.longitude)}]`).join(",");
+  const focused = focus && focus.index !== null ? pins[focus.index] : undefined;
   const line = (route?.coordinates ?? []).map(([lat, lng]) => `[${num(lat)},${num(lng)}]`).join(",");
   const center = me ?? pins[0] ?? { latitude: 10.7769, longitude: 106.7009 };
   return `${mapPageStart()}var map = L.map('map', { zoomControl: true }).setView([${num(center.latitude)}, ${num(center.longitude)}], 14);
@@ -331,6 +367,7 @@ ${line ? `L.polyline([${line}], { color: '${PIN_COLORS.mine}', weight: 5, opacit
   marker.on('click', function () { send('pin:' + m[2]); });
 });
 ${me ? `L.circleMarker([${num(me.latitude)}, ${num(me.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.me}', fillOpacity: 1 }).addTo(map);` : ""}
+${focused ? `L.circleMarker([${num(focused.latitude)}, ${num(focused.longitude)}], { radius: 21, color: '${PIN_COLORS.focus}', weight: 3, fill: false, interactive: false }).addTo(map);` : ""}
 var fit = [${fit}];
 if (fit.length > 1) map.fitBounds(fit, { padding: [48, 48], maxZoom: 16 }); else if (fit.length === 1) map.setView(fit[0], 16);
 ${mapPageEnd()}`;
