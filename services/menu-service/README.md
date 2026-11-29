@@ -152,7 +152,7 @@ recipe-service marks each dish with a `cuisine`: vietnam (default), western or a
 ## "Tuần này còn thiếu" (GET /week-missing)
 
 Missing ingredients for the caller's family, computed on read (`src/services/week-missing.ts`). Nothing is stored or pushed.
-- **Which dishes:** menu dishes from today through Sunday (Vietnam days), catalog recipes plus stored AI dishes.
+- **Which dishes:** menu dishes in the next 7 days (today and the 6 days after it, Vietnam days; a rolling window, so a Sunday covers the coming week), catalog recipes plus stored AI dishes. The count, the items and their cart quantities use this one window.
 - **Amounts:** scaled once with `portions.ts` to each menu's people (quantity × people / recipe servings), then summed per product: the catalog product by exact normalized name or English alias, else the name. Seasonings (`isSeasoning`) and free-text amounts are left out.
 - **Kho:** usable stock is subtracted (quantity > 0; not expired, consumed or discarded; expiry day not before today), matched by `productId`, else name.
 - **Units:** recipe lines and Kho rows of a sold product are converted to its sale unit: g / kg / ml / l directly (ml ≈ g for liquids sold by weight), the sale unit through catalog `packGrams` (Bún 1 gói ≈ 500 g), pieces of a kg / pack product through catalog `pieceGrams` (Cà chua 1 quả ≈ 100 g). The missing amount is rounded up to the sale step (kg: 0.1 kg, at least 0.1 and at most 20; other units: whole units).

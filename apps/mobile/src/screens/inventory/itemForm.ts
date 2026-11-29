@@ -6,6 +6,9 @@ import { FieldError } from "../../services/autoSave";
 import type { InventoryUnit, UpdateFoodItem } from "./inventoryApi";
 import { choiceFor } from "./unitChoices";
 
+/** Largest Kho quantity (same as one cart line). */
+export const MAX_KHO_QUANTITY = 1_000_000;
+
 export type ItemFields = { name: string; quantity: string; unit: string; expiry: string };
 export type ItemField = "name" | "quantity" | "expiry";
 
@@ -14,6 +17,8 @@ export function manualPatch(fields: ItemFields, currentUnit: string): UpdateFood
   if (!fields.name.trim()) throw new FieldError("Tên nguyên liệu không được để trống.", "name");
   const quantity = Number(fields.quantity.replace(",", "."));
   if (!fields.quantity.trim() || !Number.isFinite(quantity) || quantity < 0) throw new FieldError("Số lượng phải là số không âm.", "quantity");
+  // Same cap as the server (inventory-service lib/quantity-limit.ts) and the cart.
+  if (quantity > MAX_KHO_QUANTITY) throw new FieldError("Số lượng tối đa là 1.000.000.", "quantity");
   let expiryDate: string | null = null;
   if (fields.expiry.trim()) {
     const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(fields.expiry.trim());

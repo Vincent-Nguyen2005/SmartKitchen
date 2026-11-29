@@ -8,6 +8,7 @@ import { createAdminUsersRouter } from "./routes/admin-users.routes";
 import { createShippersRouter } from "./routes/shippers.routes";
 import { isDatabaseUnavailable } from "./database-error";
 import { seedAdmin } from "./seed-admin";
+import { startSessionCleanup } from "./services/session-store";
 import type { ErrorRequestHandler } from "express";
 
 dotenv.config();
@@ -17,6 +18,7 @@ if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process
 }
 
 const app = express();
+app.disable("x-powered-by"); // no framework fingerprint (QA 2026-11, L2)
 const prisma = new PrismaClient();
 const corsOptions: cors.CorsOptions = {
   origin: (_origin, callback) => callback(null, true),
@@ -50,6 +52,7 @@ app.use(handleError);
 
 const PORT = process.env.PORT || 4001;
 let server: ReturnType<typeof app.listen> | undefined;
+let stopCleanup: (() => void) | undefined;
 const start = async (): Promise<void> => {
   try {
     await prisma.$connect();
@@ -59,6 +62,8 @@ const start = async (): Promise<void> => {
     server = app.listen(PORT, () => {
       console.log(`[auth-service] dang chay tai http://localhost:${PORT}`);
     });
+    // Daily prune of expired / revoked sessions (QA 2026-11, L5); logins and refreshes prune their own user anyway.
+    if (process.env.ENABLE_JOBS === "true") stopCleanup = startSessionCleanup(prisma);
   } catch (error) {
     console.error("[auth-service] startup failed", error);
     await prisma.$disconnect();
@@ -68,6 +73,7 @@ const start = async (): Promise<void> => {
 void start();
 
 const shutdown = async (): Promise<void> => {
+  stopCleanup?.();
   server?.close();
   await prisma.$disconnect();
 };

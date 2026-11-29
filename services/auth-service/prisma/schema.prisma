@@ -51,6 +51,7 @@ model RefreshToken {
   expiresAt DateTime
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session   Session?
 
   @@index([userId])
   @@index([expiresAt])
@@ -62,6 +63,9 @@ model Session {
   token     String
   ipAddress String?
   userAgent String?
+  /// The device's current refresh token (moved on every refresh); NULL = revoked / logged out / legacy row, pruned.
+  refreshTokenId String?       @unique @db.Uuid
+  refreshToken   RefreshToken? @relation(fields: [refreshTokenId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

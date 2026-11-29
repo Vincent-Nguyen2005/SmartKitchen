@@ -38,7 +38,7 @@ Chỉ gateway có cổng trên host, và chỉ ở `127.0.0.1:4000`. Database v�
    | `POSTGRES_PASSWORD` | Mật khẩu cho mọi container PostgreSQL. **Chỉ dùng ký tự hex** (`openssl rand -hex 24`) vì nó nằm trong `DATABASE_URL`. |
    | `PAYMENT_PUBLIC_BASE_URL` | URL Funnel công khai (bước 4), ví dụ `https://may-cua-huy.tail1234.ts.net`. |
 
-   Tùy chọn: `SMTP_*`/`EMAIL_FROM` (gửi OTP), `ADMIN_EMAIL`/`ADMIN_PASSWORD` (tạo admin lần đầu), `REMOTE_CORS_ORIGINS` (origin web được phép gọi API), `IMAGE_REGISTRY`/`IMAGE_TAG`. Mỗi biến có chú thích trong `.env.example`.
+   Tùy chọn: `SMTP_*`/`EMAIL_FROM` (gửi OTP), `ADMIN_EMAIL`/`ADMIN_PASSWORD` (tạo admin lần đầu), `CORS_ORIGINS` (origin web được phép gọi API; `REMOTE_CORS_ORIGINS` cũ vẫn được đọc), `IMAGE_REGISTRY`/`IMAGE_TAG`. Mỗi biến có chú thích trong `.env.example`.
 
 3. **Có image cho 12 service**
 
@@ -114,7 +114,7 @@ Lỗi thường gặp:
 - **Service báo `password authentication failed`** — volume database đã được tạo trước đó với mật khẩu khác (ví dụ stack dev `docker-compose.yml` cũng dùng project `smartkitchen` và mật khẩu `postgres`). PostgreSQL chỉ đọc `POSTGRES_PASSWORD` khi khởi tạo volume lần đầu. Hoặc đặt `POSTGRES_PASSWORD` trùng mật khẩu cũ, hoặc đổi mật khẩu trong từng DB: `docker compose -p smartkitchen -f docker-compose.prod.yml exec auth-db psql -U postgres -c "ALTER USER postgres PASSWORD '<mật-khẩu-mới>'"` (lặp cho mỗi `*-db`).
 - **Stack dev và prod cùng project** — `docker-compose.yml` và `docker-compose.prod.yml` dùng chung tên container/volume khi cùng `-p smartkitchen`; chỉ chạy một trong hai tại một thời điểm.
 - **Funnel không truy cập được** — `tailscale funnel status` phải liệt kê `https://...:443 -> http://127.0.0.1:4000`; kiểm tra tailnet đã bật HTTPS + Funnel; `curl http://127.0.0.1:4000/health` trên host phải OK trước.
-- **Web bị `CORS_ORIGIN_DENIED`** — thêm origin của web vào `REMOTE_CORS_ORIGINS` (phân tách bằng dấu phẩy) rồi chạy lại script. Không dùng `*`.
+- **Web bị `CORS_ORIGIN_DENIED`** — thêm origin của web vào `CORS_ORIGINS` (phân tách bằng dấu phẩy) rồi chạy lại script. Không dùng `*`.
 
 > **Không bao giờ chạy `docker compose ... down -v`**: cờ `-v` xóa toàn bộ volume database.
 

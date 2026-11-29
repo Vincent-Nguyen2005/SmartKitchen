@@ -5,6 +5,7 @@ import mealDiaryRouter from "./controllers/meal-diary.controller";
 
 export const createApp = (): express.Express => {
   const app = express();
+  app.disable("x-powered-by"); // no framework fingerprint (QA 2026-11, L2)
   app.use(cors());
   app.use(express.json());
 

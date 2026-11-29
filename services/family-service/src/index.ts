@@ -16,6 +16,7 @@ if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process
 }
 
 const app = express();
+app.disable("x-powered-by"); // no framework fingerprint (QA 2026-11, L2)
 const prisma = new PrismaClient();
 app.use(cors());
 app.use(express.json());

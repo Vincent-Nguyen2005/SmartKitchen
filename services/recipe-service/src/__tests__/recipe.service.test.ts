@@ -12,6 +12,7 @@ import {
   updateRecipe,
 } from "../services/recipe.service";
 import { createMenuUsageCheck, RecipeUsageUnavailableError } from "../lib/menu-usage";
+import { createRecipeImageCleanup } from "../lib/recipe-image-cleanup";
 
 const validRecipe = {
   name: "Vegetable rice",
@@ -131,4 +132,35 @@ test("menu usage check asks menu-service with the internal key and never guesses
   const down = createMenuUsageCheck({ baseUrl: "http://m", apiKey: "k", fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({}) }) });
   await assert.rejects(down("r1"), RecipeUsageUnavailableError);
   await assert.rejects(createMenuUsageCheck({ baseUrl: "http://m", apiKey: undefined })("r1"), RecipeUsageUnavailableError);
+});
+
+test("delete removes the dish's uploaded image afterwards; a refused delete or a failed cleanup changes nothing else (QA 2026-11, L4)", async () => {
+  const rows = new Map([["r1", { id: "r1", name: "Món admin có ảnh" }]]);
+  const client = {
+    recipe: {
+      findUnique: async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null,
+      deleteMany: async ({ where }: { where: { id: string } }) => ({ count: rows.delete(where.id) ? 1 : 0 }),
+    },
+    deletedStarterRecipe: { upsert: async () => ({}) },
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run(client),
+  } as unknown as PrismaClient;
+  const cleaned: string[] = [];
+  await assert.rejects(deleteRecipe("r1", client, async () => ({ menuItems: 1, removedDishes: 0 }), async (id) => { cleaned.push(id); }), RecipeInUseError);
+  assert.equal(cleaned.length, 0);
+  await deleteRecipe("r1", client, async () => ({ menuItems: 0, removedDishes: 0 }), async (id) => { cleaned.push(id); });
+  assert.deepEqual(cleaned, ["r1"]);
+});
+
+test("image cleanup posts the recipe id to admin-service with the internal key and never throws", async () => {
+  const calls: { url: string; key: string; body: string }[] = [];
+  const logs: string[] = [];
+  const ok = createRecipeImageCleanup({ baseUrl: "admin-service:4011/", apiKey: "k", log: (m) => logs.push(m), fetchImpl: async (url, init) => { calls.push({ url, key: init.headers["x-api-key"], body: init.body }); return { ok: true, status: 200 }; } });
+  await ok("r1");
+  assert.deepEqual(calls, [{ url: "http://admin-service:4011/internal/recipe-images/forget", key: "k", body: JSON.stringify({ recipeId: "r1" }) }]);
+  assert.equal(logs.length, 0);
+  await createRecipeImageCleanup({ baseUrl: "x", apiKey: "k", log: (m) => logs.push(m), fetchImpl: async () => { throw new Error("ECONNREFUSED"); } })("r2");
+  await createRecipeImageCleanup({ baseUrl: "x", apiKey: "k", log: (m) => logs.push(m), fetchImpl: async () => ({ ok: false, status: 503 }) })("r3");
+  await createRecipeImageCleanup({ baseUrl: "x", apiKey: undefined, log: (m) => logs.push(m) })("r4");
+  assert.equal(logs.length, 3);
+  assert.ok(logs.every((line) => !line.includes("\"k\"")));
 });

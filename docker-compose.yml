@@ -12,6 +12,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in the root .env file}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
+      # Daily prune of expired / revoked sessions (auth database only; logins and refreshes prune their own user too).
+      ENABLE_JOBS: ${AUTH_ENABLE_JOBS:-true}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -100,8 +102,9 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d recipe_db"], interval: 5s, timeout: 5s, retries: 10 }
   recipe-service:
     build: ./services/recipe-service
-    # Deleting a dish asks menu-service whether menus still use it (GET /internal/recipes/:id/usage, INTERNAL_API_KEY).
-    environment: { PORT: 4006, DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@recipe-db:5432/recipe_db", MENU_SERVICE_URL: http://menu-service:4007, INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in the root .env file}" }
+    # Deleting a dish asks menu-service whether menus still use it (GET /internal/recipes/:id/usage, INTERNAL_API_KEY),
+    # then admin-service removes its uploaded image (POST /internal/recipe-images/forget).
+    environment: { PORT: 4006, DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD}@recipe-db:5432/recipe_db", MENU_SERVICE_URL: http://menu-service:4007, ADMIN_SERVICE_URL: http://admin-service:4011, INTERNAL_API_KEY: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in the root .env file}" }
     depends_on: { recipe-db: { condition: service_healthy } }
     healthcheck: { test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:4006/health || exit 1"], interval: 5s, timeout: 5s, retries: 10 }
   menu-db:
@@ -252,6 +255,10 @@ services:
       CACHE_TTL_SECONDS: 30
       CACHE_MAX_ITEMS: 100
       TRUST_PROXY: "false"
+      # Browser origins allowed to call the API, comma-separated (native apps send no Origin): the web app via the ngrok
+      # domain and the Expo web dev server. Never "*" (the gateway ignores a wildcard). Local Expo dev origins
+      # (http://localhost:<port >= 8081>) are always allowed. Override with CORS_ORIGINS in .env.
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://jolliness-jackal-twilight.ngrok-free.dev,http://localhost:8081,http://127.0.0.1:8081}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
     # Only the gateway is published, on the loopback interface (ngrok / cloudflared forward localhost:4000).
     ports: ["127.0.0.1:4000:4000"]

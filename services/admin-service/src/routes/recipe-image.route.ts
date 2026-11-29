@@ -1,4 +1,5 @@
 import express, { Router, type Request, type Response } from "express";
+import { timingSafeEqual } from "node:crypto";
 import { prisma } from "../lib/prisma";
 import { adminUserId, requireAdmin } from "../middleware/require-admin";
 import { requireUser } from "../middleware/require-user";
@@ -14,6 +15,9 @@ import {
  *   ≤ 1024 px JPEG, EXIF dropped); the file is recorded in RecipeImage and the recipe's imageUrl is set through
  *   recipe-service's admin update (PUT /api/recipes/:id, internal network); the replaced upload is removed; audited.
  * - GET /recipe-images/:file (any signed-in user, through the gateway): only a file a recipe currently uses.
+ * - POST /internal/recipe-images/forget { recipeId } (recipe-service, x-api-key = INTERNAL_API_KEY; the gateway never
+ *   exposes /internal): after a recipe is deleted, its RecipeImage row and file are removed (QA 2026-11, L4).
+ *   Idempotent: an unknown recipe answers { removed: false }.
  */
 const router = Router();
 const readMultipart = express.raw({ type: "multipart/form-data", limit: MAX_CATALOG_IMAGE_BYTES + 64 * 1024 });
@@ -95,6 +99,31 @@ router.get("/recipe-images/:file", requireUser, async (request, response) => {
   return response.sendFile(catalogImagePath(fileName), { dotfiles: "deny" }, (error) => {
     if (error && !response.headersSent) response.status(404).json({ error: "NOT_FOUND", message: "Image not found" });
   });
+});
+
+/** Removes the uploaded image (row and file) of a deleted recipe. Returns whether there was one. */
+export async function forgetRecipeImage(recipeId: string): Promise<boolean> {
+  const row = await prisma.recipeImage.findUnique({ where: { recipeId } });
+  if (!row) return false;
+  const deleted = await prisma.recipeImage.deleteMany({ where: { fileName: row.fileName } });
+  if (deleted.count > 0) await CatalogImageStorage.removeByUrl(`/api/admin/catalog/images/${row.fileName}`);
+  return deleted.count > 0;
+}
+
+const validInternalKey = (sent: string | undefined): boolean => {
+  const key = process.env.INTERNAL_API_KEY;
+  if (!key || key.length < 32 || typeof sent !== "string") return false;
+  const left = Buffer.from(sent);
+  const right = Buffer.from(key);
+  return left.length === right.length && timingSafeEqual(left, right);
+};
+
+router.post("/internal/recipe-images/forget", express.json(), async (request, response) => {
+  if (!validInternalKey(request.header("x-api-key"))) return response.status(401).json({ error: "UNAUTHORIZED", message: "Invalid internal API key" });
+  const recipeId = typeof request.body?.recipeId === "string" ? request.body.recipeId.trim() : "";
+  if (!recipeId || recipeId.length > 100) return response.status(400).json({ error: "BAD_REQUEST", message: "recipeId is required" });
+  const removed = await forgetRecipeImage(recipeId);
+  return response.json({ removed });
 });
 
 export { managedRecipeImage };

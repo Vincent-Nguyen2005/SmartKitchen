@@ -64,12 +64,17 @@ test("family routes work after the gateway strips /api/families", async () => {
     assert.equal((await fetch(`${base}/me`, { headers: { Authorization: "Bearer invalid" } })).status, 401);
     const gatewayPath = await fetch(`${base}/me`, { headers });
     assert.equal(gatewayPath.status, 200);
-    const family = (await gatewayPath.json() as { data: { family: { currentUserRole: string; members: Array<{ displayName: string; email: string; avatarUrl: string | null; role: string }> } } }).data.family;
+    const raw = await gatewayPath.text();
+    const family = (JSON.parse(raw) as { data: { family: { currentUserRole: string; members: Array<Record<string, unknown>> } } }).data.family;
     assert.equal(family.currentUserRole, "OWNER");
-    assert.deepEqual(family.members.map(({ displayName, email, avatarUrl, role }) => ({ displayName, email, avatarUrl, role })), [
-      { displayName: "testuser", email: "testuser@example.com", avatarUrl: "https://example.com/owner.jpg", role: "OWNER" },
-      { displayName: "member", email: "member@example.com", avatarUrl: null, role: "MEMBER" },
+    // Name, avatar and role only: no e-mail (not even its local part as a fallback name), owner included (QA 2026-11, L6).
+    assert.deepEqual(family.members.map(({ displayName, avatarUrl, role }) => ({ displayName, avatarUrl, role })), [
+      { displayName: "testuser", avatarUrl: "https://example.com/owner.jpg", role: "OWNER" },
+      { displayName: null, avatarUrl: null, role: "MEMBER" },
     ]);
+    const allowed = new Set(["avatarUrl", "displayName", "familyId", "id", "joinedAt", "role", "userId"]);
+    for (const member of family.members) assert.deepEqual(Object.keys(member).filter((key) => !allowed.has(key)), []);
+    assert.ok(!raw.includes("@example.com"), "no e-mail address anywhere in the family view");
     assert.deepEqual(requestedIds, [userId, memberId]);
     assert.equal(forwardedKey, process.env.INTERNAL_API_KEY);
     assert.equal((await fetch(`${base}/api/family/me`, { headers })).status, 200);

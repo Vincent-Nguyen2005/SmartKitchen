@@ -8,7 +8,7 @@ import { imageUrlProblem } from "../lib/image-url";
 import { addDays, dayOf, DEFAULT_PROMO_DAYS, promotionStatus, promotionSync, vnToday, type SyncableIngredient } from "../lib/promotion-sync";
 import { ingredientUsage, UsageCheckError } from "../lib/ingredient-usage";
 import { todaysDealPercents } from "../lib/daily-deal-store";
-import { managedCatalogImage } from "../lib/catalog-image";
+import { CatalogImageStorage, managedCatalogImage } from "../lib/catalog-image";
 
 const router = Router();
 // Promotion fields: "" from a cleared form field means "none".
@@ -223,6 +223,11 @@ router.delete("/ingredients/:id", async (request, response) => {
     await tx.masterIngredient.delete({ where: { id: before.id } });
     await tx.auditLog.create({ data: { adminUserId: adminUserId(request), action: "DELETE", targetType: "MasterIngredient", targetId: before.id, metadata: { before } } });
   });
+  // Its uploaded photo goes too (QA 2026-11, L4), unless another ingredient still shows the same file. Pasted links are
+  // never touched (removeByUrl only removes files this service stored).
+  if (managedCatalogImage(before.imageUrl) && (await prisma.masterIngredient.count({ where: { imageUrl: before.imageUrl } })) === 0) {
+    await CatalogImageStorage.removeByUrl(before.imageUrl);
+  }
   return response.status(204).end();
 });
 router.post("/ingredients/import", async (request, response) => {

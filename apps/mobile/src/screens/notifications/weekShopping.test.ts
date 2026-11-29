@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cartLines, isPurchasable, missingLine, skipNote, type WeekMissingItem } from "./weekShopping";
+import { cartLines, isPurchasable, missingLine, skipNote, weekFeedTitle, weekWindowLabel, type WeekMissingItem } from "./weekShopping";
 
 const item = (extra: Partial<WeekMissingItem>): WeekMissingItem => ({
   name: "Cà chua", quantity: 6, unit: "KILOGRAM", productId: "p-tomato", imageUrl: null, price: 30000, discountPercent: null,
@@ -38,4 +38,10 @@ test("Thêm vào Giỏ hàng adds exactly the shown amount, only for sold and co
   assert.deepEqual(lines.map((line) => [line.name, line.quantity, line.unit, line.productId]), [["Cà chua", 6, "KILOGRAM", "p-tomato"], ["Bún", 2, "PACK", "p-bun"]]);
   // The shown amount and the cart amount are the same number.
   for (const line of lines) assert.equal(line.quantity, items.find((entry) => entry.name === line.name)?.quantity);
+});
+
+test("window label: '7 ngày tới · dd/MM – dd/MM' from the server's from / to (QA 2026-11, L7)", () => {
+  assert.equal(weekWindowLabel("2026-11-29", "2026-12-05"), "7 ngày tới · 29/11 – 05/12");
+  assert.equal(weekWindowLabel("2026-12-28", "2027-01-03"), "7 ngày tới · 28/12 – 03/01");
+  assert.equal(weekFeedTitle(4), "Cần mua: còn thiếu 4 nguyên liệu");
 });
