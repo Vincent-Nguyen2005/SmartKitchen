@@ -7,7 +7,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { formatVnd } from "../../services/format";
 import { amountText } from "./unitDisplay";
 import { discountText } from "./checkoutSummary";
-import { canCancel, canHideOrder, hideableSelection, hideConfirmTitle, ORDER_STATUS, ORDERS_FOOTER_TEXT, orderTime, sortOrders, type StatusTone } from "./orders";
+import { canCancel, canHideOrder, hideableSelection, hideConfirmTitle, ORDER_STATUS, orderTime, sortOrders, type StatusTone } from "./orders";
 import { NO_SELECTION, selectionReducer } from "./selection";
 import { SelectionBar } from "../../components/SelectionBar";
 import { shoppingApi, type Order } from "./shoppingApi";
@@ -26,7 +26,7 @@ const TONES: Record<StatusTone, { background: string; text: string }> = {
 /**
  * "Đơn hàng" (Giỏ hàng header): the family's delivery orders with status, address, items and total (cash on delivery).
  * "Đã đặt" first, then "Đang giao", then finished orders, newest first in each; finished orders leave the list 7 days
- * after their final status (they stay in Chi tiêu, footer line). "Hủy đơn" while the order still waits for a shipper.
+ * after their final status (they stay in Chi tiêu). "Hủy đơn" while the order still waits for a shipper.
  * Long press a finished order: selection mode (like Thông báo; only finished orders can be selected) with "Ẩn" →
  * "Ẩn N đơn khỏi danh sách?" hides them from this user's own list (server-side, per user; nothing is deleted).
  */
@@ -124,7 +124,6 @@ export default function OrdersScreen({ visible, familyId, accessToken, onClose, 
             contentContainerStyle={local.content}
             ListHeaderComponent={error ? <Text style={local.error} accessibilityRole="alert">{error}</Text> : undefined}
             ListEmptyComponent={error ? <StateView icon={RefreshCw} text="Không tải được đơn hàng" action="Thử lại" onAction={() => void load()} /> : <StateView icon={Package} text="Chưa có đơn hàng" />}
-            ListFooterComponent={orders ? <Text style={local.footer}>{ORDERS_FOOTER_TEXT}</Text> : undefined}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} colors={[colors.primary]} />}
             showsVerticalScrollIndicator={false}
           />
@@ -248,7 +247,6 @@ const local = StyleSheet.create({
   cardSelected: { borderColor: colors.primary, borderWidth: 2, margin: -1 },
   // Active orders while selecting: visibly not selectable.
   cardLocked: { opacity: 0.55 },
-  footer: { ...textStyles.caption, color: colors.muted, paddingVertical: spacing.md, textAlign: "center" },
   cardTime: { ...textStyles.label },
   chip: { borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   chipText: { ...textStyles.caption, fontWeight: "700" },

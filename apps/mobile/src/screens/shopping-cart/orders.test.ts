@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ADDRESS_CHANGED_HINT, canHideOrder, hideableSelection, hideConfirmTitle, NO_PIN, ORDERS_FOOTER_TEXT, pinAfterTyping, pinWithAddress, sortOrders } from "./orders";
+import { ADDRESS_CHANGED_HINT, canHideOrder, hideableSelection, hideConfirmTitle, NO_PIN, pinAfterTyping, pinWithAddress, sortOrders } from "./orders";
 import { addressFromNominatim, addressText, canCancel, deliveryProblem, isValidVnPhone, mapPickerHtml, nominatimUrl, ORDER_STATUS, orderTime, parsePinMessage, pinFromFrameEvent } from "./orders";
 
 test("status chips and cancel rule", () => {
@@ -98,10 +98,9 @@ test("Đơn hàng list: Đã đặt, then Đang giao, then finished; newest firs
   assert.deepEqual(sorted.map((entry) => entry.id), ["p-new", "p-old", "s-new", "f-new", "c-mid", "d-old"]);
 });
 
-test("only finished orders can be selected and hidden; texts", () => {
+test("only finished orders can be selected and hidden; confirm text", () => {
   assert.deepEqual((["PENDING", "SHIPPING", "DELIVERED", "CANCELLED", "FAILED"] as const).map(canHideOrder), [false, false, true, true, true]);
   const orders = [{ id: "a", status: "DELIVERED" as const }, { id: "b", status: "SHIPPING" as const }, { id: "c", status: "CANCELLED" as const }];
   assert.deepEqual(hideableSelection(["a", "b", "c", "gone"], orders), ["a", "c"]);
   assert.equal(hideConfirmTitle(3), "Ẩn 3 đơn khỏi danh sách?");
-  assert.equal(ORDERS_FOOTER_TEXT, "Đơn cũ hơn 7 ngày xem trong Chi tiêu");
 });

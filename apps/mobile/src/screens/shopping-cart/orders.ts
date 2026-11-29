@@ -142,9 +142,6 @@ export const pinAfterTyping = (pin: CheckoutPin, text: string): CheckoutPin =>
 /** Finished orders: the only ones that can be selected and hidden ("Ẩn"). */
 export const FINISHED_ORDER_STATUSES: readonly OrderStatus[] = ["DELIVERED", "CANCELLED", "FAILED"];
 export const canHideOrder = (status: OrderStatus): boolean => FINISHED_ORDER_STATUSES.includes(status);
-/** Days a finished order stays in the list (same constant as the server). */
-export const ORDER_LIST_VISIBLE_DAYS = 7;
-export const ORDERS_FOOTER_TEXT = `Đơn cũ hơn ${ORDER_LIST_VISIBLE_DAYS} ngày xem trong Chi tiêu`;
 export const hideConfirmTitle = (count: number): string => `Ẩn ${count} đơn khỏi danh sách?`;
 
 const orderGroup = (status: OrderStatus): number => (status === "PENDING" ? 0 : status === "SHIPPING" ? 1 : 2);
