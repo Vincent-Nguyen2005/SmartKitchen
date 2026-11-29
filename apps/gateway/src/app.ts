@@ -26,6 +26,31 @@ const isLocalExpoOrigin = (origin: string): boolean => {
   }
 };
 
+/** Origins allowed when CORS_ORIGINS is unset: the Expo web dev server. */
+export const DEFAULT_CORS_ORIGINS = ["http://localhost:8081", "http://127.0.0.1:8081"];
+
+/**
+ * Browser origins allowed to call the API (QA 2026-11, L1), from CORS_ORIGINS (comma-separated): the web app's origins,
+ * e.g. the ngrok domain. Unset or empty: DEFAULT_CORS_ORIGINS. A wildcard is never honoured (it used to be the default
+ * and made the gateway echo any origin). Local Expo dev origins (http://localhost|127.0.0.1, port >= 8081) are always
+ * allowed; native apps send no Origin and are not affected.
+ */
+export const resolveCorsOrigins = (value: string | undefined = process.env.CORS_ORIGINS): string[] => {
+  const origins = (value ?? "").split(",").map((origin) => origin.trim().replace(/\/+$/, "")).filter((origin) => origin && origin !== "*");
+  return origins.length > 0 ? origins : DEFAULT_CORS_ORIGINS;
+};
+
+/**
+ * Security headers for a JSON API (QA 2026-11, L2): helmet defaults, with a CSP that only fits API responses
+ * (`default-src 'none'; frame-ancestors 'none'` — the web app's own pages are served by Expo, not by the gateway, so
+ * this CSP never applies to them) and Cross-Origin-Resource-Policy "cross-origin" so the web app on another origin can
+ * still load images (avatars, recipe and delivery photos) served through the gateway.
+ */
+export const securityHeaders = () => helmet({
+  contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+});
+
 type ServiceStatus = "UP" | "DOWN";
 
 type ProxyResponse = Response & { statusCode?: number };
@@ -110,6 +135,8 @@ const createServiceProxy = (route: (typeof gatewayRoutes)[number]) => createProx
   on: {
     // `Connection` is hop-by-hop: a client's "close" must not close the pooled connection to the service.
     proxyReq: (proxyReq) => { proxyReq.setHeader("connection", "keep-alive"); },
+    // The services' own X-Powered-By must not leak through the gateway (QA 2026-11, L2; the services disable it too).
+    proxyRes: (proxyRes) => { delete proxyRes.headers["x-powered-by"]; },
     error: (error, _request, response) => {
       const proxyResponse = response as ProxyResponse;
       if (!proxyResponse.headersSent && typeof proxyResponse.status === "function") {
@@ -126,11 +153,11 @@ export const createApp = (options: AppOptions = {}): express.Express => {
   const app = express();
   const jwtSecret = options.jwtSecret === undefined ? resolveJwtSecret() : options.jwtSecret;
   app.set("trust proxy", performanceConfig.trustProxy);
-  const origins = (process.env.CORS_ORIGINS || "*").split(",").map((origin) => origin.trim());
-  const isAllowedOrigin = (origin: string): boolean =>
-    origins.includes("*") || origins.includes(origin) || isLocalExpoOrigin(origin);
+  app.disable("x-powered-by");
+  const origins = resolveCorsOrigins();
+  const isAllowedOrigin = (origin: string): boolean => origins.includes(origin) || isLocalExpoOrigin(origin);
 
-  app.use(helmet());
+  app.use(securityHeaders());
   app.use((req, res, next) => {
     const origin = req.header("origin");
     if (origin && !isAllowedOrigin(origin)) {

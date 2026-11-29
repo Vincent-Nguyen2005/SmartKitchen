@@ -29,7 +29,7 @@ Từng người có thể chạy giao diện Expo trên máy của mình, nhưng
 EXPO_PUBLIC_API_BASE_URL=https://<URL-tunnel-gateway>
 ```
 
-Khởi động lại Expo sau khi đổi URL. Khi tunnel khởi động lại, cập nhật biến này trên từng máy. Năm bản app dùng cùng API sẽ cùng đọc/ghi một database trên máy chủ; **năm bộ Docker/database chạy độc lập không tự đồng bộ** dù cấu hình giống nhau. Nếu web frontend được phục vụ từ một origin khác `http://localhost:8081` hoặc `http://127.0.0.1:8081`, thêm origin đó vào `REMOTE_CORS_ORIGINS` trong `.env` của máy chủ, phân tách bằng dấu phẩy rồi tạo lại gateway. Không dùng `*` cho gateway mở ra Internet.
+Khởi động lại Expo sau khi đổi URL. Khi tunnel khởi động lại, cập nhật biến này trên từng máy. Năm bản app dùng cùng API sẽ cùng đọc/ghi một database trên máy chủ; **năm bộ Docker/database chạy độc lập không tự đồng bộ** dù cấu hình giống nhau. Nếu web frontend được phục vụ từ một origin khác `http://localhost:8081` hoặc `http://127.0.0.1:8081`, thêm origin đó vào `CORS_ORIGINS` trong `.env` của máy chủ, phân tách bằng dấu phẩy rồi tạo lại gateway. Không dùng `*` cho gateway mở ra Internet.
 
 ## Giới hạn và an toàn
 

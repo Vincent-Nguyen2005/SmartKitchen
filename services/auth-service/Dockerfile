@@ -3,6 +3,9 @@ WORKDIR /app
 # python3 / make / g++: argon2 (>= 0.4x, no node-pre-gyp) compiles its native module here when no musl prebuild is
 # picked up. Build stage only: the runtime image gets the compiled module, not the toolchain.
 RUN apk add --no-cache openssl python3 make g++
+# node-gyp uses the headers this image already ships (/usr/local/include/node) instead of downloading them from
+# unofficial-builds.nodejs.org on every build (that download timed out and broke the build).
+ENV npm_config_nodedir=/usr/local
 COPY package*.json ./
 RUN node -e "const fs=require('fs'),f='package.json',b=fs.readFileSync(f);if(b[0]===0xef&&b[1]===0xbb&&b[2]===0xbf)fs.writeFileSync(f,b.subarray(3))"
 RUN npm install

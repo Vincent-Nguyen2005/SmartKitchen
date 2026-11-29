@@ -167,15 +167,17 @@ async function syncBeforeRead(owner: MenuOwner, days: string[], authorization?: 
   }
 }
 
-/** GET /week-missing: "Tuần này còn thiếu" for the caller's family (today through Sunday, computed on read). */
+/** GET /week-missing: "Cần mua tuần này" for the caller's family (the next 7 days from today, computed on read). */
 export async function weekMissingController(request: Request, response: Response): Promise<void> {
   try {
     const owner = await requestOwner(request, response);
     if (!owner) return;
     const authorization = request.header("authorization") ?? undefined;
-    const range = weekRange();
-    await syncBeforeRead(owner, fillableDays(range.from, range.to, vnDay()), authorization);
-    response.json(await weekMissing(owner, settingsClient, { authorization }));
+    // One clock for both: the days generated and the window counted are the same 7 days, even around midnight.
+    const now = new Date();
+    const range = weekRange(now);
+    await syncBeforeRead(owner, fillableDays(range.from, range.to, vnDay(now)), authorization);
+    response.json(await weekMissing(owner, settingsClient, { authorization, now }));
   } catch (error) {
     handleError(error, response);
   }

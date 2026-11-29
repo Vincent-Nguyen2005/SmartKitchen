@@ -15,6 +15,20 @@ export class FamilyServiceError extends Error {
   }
 }
 
+/** What one family member sees about another: id (for owner actions), role, joined date, name and avatar. */
+export const familyMemberView = (
+  member: { id: string; familyId: string; userId: string; role: FamilyRole; joinedAt: Date },
+  profile: { name: string | null; avatarUrl?: string | null } | undefined,
+) => ({
+  id: member.id,
+  familyId: member.familyId,
+  userId: member.userId,
+  role: effectiveRole(member.role),
+  joinedAt: member.joinedAt,
+  displayName: profile?.name?.trim() || null,
+  avatarUrl: profile?.avatarUrl ?? null,
+});
+
 export class FamilyService {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -55,13 +69,9 @@ export class FamilyService {
     const profiles = await lookupProfiles(membership.family.members.map((member) => member.userId));
     return {
       ...membership.family,
-      members: membership.family.members.map((member) => ({
-        ...member,
-        role: effectiveRole(member.role),
-        displayName: profiles.get(member.userId)?.name?.trim() || profiles.get(member.userId)?.email.split("@")[0] || null,
-        email: profiles.get(member.userId)?.email ?? null,
-        avatarUrl: profiles.get(member.userId)?.avatarUrl ?? null,
-      })),
+      // Members see each other's name, avatar and role only — never an e-mail address, not even part of one as a
+      // fallback name (QA 2026-11, L6; owner included). Admin views (routes/admin-families.routes.ts) are unchanged.
+      members: membership.family.members.map((member) => familyMemberView(member, profiles.get(member.userId))),
       currentUserRole: effectiveRole(membership.role),
     };
   }

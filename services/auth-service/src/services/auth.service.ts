@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import jwt from "jsonwebtoken";
 import { Prisma, PrismaClient, Role, User } from ".prisma/client-auth";
 import { MailService, MailServiceError } from "./mail.service";
+import { pruneSessions, recordSession, sessionOf } from "./session-store";
 import { hashPassword } from "./password";
 import { generateOtp, hashOtp, OTP_MAX_ATTEMPTS, OTP_RESEND_COOLDOWN_MS, OTP_TTL_MS, otpMatches } from "./otp";
 import { normalizeVnPhone, phoneVariants, PHONE_INVALID_MESSAGE, PHONE_TAKEN_MESSAGE } from "../phone";
@@ -268,10 +269,13 @@ export class AuthService {
   }
 
   async logout(refreshToken?: string, accessToken?: string): Promise<void> {
+    const tokens = refreshToken ? [this.hashRefreshToken(refreshToken), refreshToken] : [];
+    // The device's session row goes with its refresh token (QA 2026-11, L5).
     await Promise.all([
-      ...(refreshToken ? [this.prisma.refreshToken.deleteMany({ where: { token: { in: [this.hashRefreshToken(refreshToken), refreshToken] } } })] : []),
+      ...(refreshToken ? [this.prisma.session.deleteMany({ where: { refreshToken: { token: { in: tokens } } } })] : []),
       ...(accessToken ? [this.prisma.session.deleteMany({ where: { token: accessToken } })] : []),
     ]);
+    if (refreshToken) await this.prisma.refreshToken.deleteMany({ where: { token: { in: tokens } } });
   }
 
   async refresh(refreshToken: string, requestContext?: { ipAddress?: string; userAgent?: string }): Promise<AuthResult> {
@@ -291,9 +295,11 @@ export class AuthService {
     }
 
     return this.prisma.$transaction(async (transaction) => {
+      // This device's session row moves to the new refresh token (QA 2026-11, L5).
+      const previousSessionId = await sessionOf(transaction, storedToken.id);
       const revoked = await transaction.refreshToken.deleteMany({ where: { id: storedToken.id, expiresAt: { gt: new Date() } } });
       if (revoked.count !== 1) throw new Error("INVALID_REFRESH_TOKEN");
-      return this.issueTokens(storedToken.user, requestContext, transaction);
+      return this.issueTokens(storedToken.user, requestContext, transaction, previousSessionId);
     });
   }
 
@@ -337,10 +343,16 @@ export class AuthService {
     return jwt.verify(token, this.jwtSecret) as AccessTokenPayload;
   }
 
+  /**
+   * New access + refresh token. The device's session row is recorded (moved from `previousSessionId` on a refresh) and
+   * the user's stale rows are pruned: expired refresh tokens, more than MAX_ACTIVE_SESSIONS live ones (oldest first),
+   * unlinked sessions (services/session-store.ts).
+   */
   private async issueTokens(
     user: User,
     requestContext?: { ipAddress?: string; userAgent?: string },
     transaction: PrismaClient | Prisma.TransactionClient = this.prisma,
+    previousSessionId: string | null = null,
   ): Promise<AuthResult> {
     const accessToken = jwt.sign({ email: user.email, role: user.role }, this.jwtSecret, {
       subject: user.id,
@@ -348,14 +360,18 @@ export class AuthService {
     });
     const refreshToken = randomBytes(48).toString("hex");
 
-    const tokenWrite = transaction.refreshToken.create({
+    const write = async (client: Prisma.TransactionClient | PrismaClient) => {
+      const stored = await client.refreshToken.create({
         data: { token: this.hashRefreshToken(refreshToken), userId: user.id, expiresAt: new Date(Date.now() + refreshTokenTtlMs()) },
       });
-    const sessionWrite = transaction.session.create({
-        data: { token: accessToken, userId: user.id, ipAddress: requestContext?.ipAddress, userAgent: requestContext?.userAgent },
+      await recordSession(client, {
+        userId: user.id, refreshTokenId: stored.id, accessToken, previousSessionId,
+        ipAddress: requestContext?.ipAddress, userAgent: requestContext?.userAgent,
       });
-    if (transaction === this.prisma) await this.prisma.$transaction([tokenWrite, sessionWrite]);
-    else await Promise.all([tokenWrite, sessionWrite]);
+      await pruneSessions(client, user.id);
+    };
+    if (transaction === this.prisma) await this.prisma.$transaction((client) => write(client));
+    else await write(transaction);
 
     return { accessToken, refreshToken, user: this.toPublicUser(user) };
   }

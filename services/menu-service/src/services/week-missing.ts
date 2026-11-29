@@ -6,8 +6,9 @@ import { RICE_INGREDIENT, storedRiceGrams } from "./meal-plan";
 import { getKhoItems, getRecipes, itemDate, menuScope, type MenuOwner, type RecipeCandidate } from "./menu.service";
 
 /**
- * "Tuần này còn thiếu": ingredients the family's menus need from today through Sunday (Vietnam days) that usable
- * Kho stock does not cover. Computed on read (no stored notification, so no duplicates and nothing to invalidate).
+ * "Cần mua tuần này" / "Còn thiếu N nguyên liệu": ingredients the family's menus need in the next 7 days (today and
+ * the 6 days after it, Vietnam days; QA 2026-11, L7 — "until Sunday" left almost nothing on a Sunday) that usable
+ * Kho stock does not cover. The count, the items and their cart quantities all use this one window. Computed on read (no stored notification, so no duplicates and nothing to invalidate).
  *
  * - Amounts are scaled ONCE to each dish's planned portions with portions.ts (calorie-based menus store them per
  *   dish; older dishes use the menu's people; quantity × portions / recipe servings; perPerson rules included) and
@@ -211,11 +212,13 @@ export function computeWeekMissing(input: { dishes: WeekDish[]; kho: KhoItem[]; 
 export const unconvertedOf = (items: MissingIngredient[]): UnconvertedIngredient[] =>
   items.flatMap((item) => (item.unconverted && item.productId && item.saleUnit ? [{ name: item.name, productId: item.productId, recipeUnit: item.unit, saleUnit: item.saleUnit }] : []));
 
-/** Vietnam day `today` and the Sunday that ends its week (Sunday itself when today is Sunday). */
+/** Days in the rolling shopping window ("7 ngày tới"): today and the 6 days after it. */
+export const WEEK_WINDOW_DAYS = 7;
+
+/** The rolling window: Vietnam day `today` through today + 6 (the same length on every weekday, Sunday included). */
 export function weekRange(now: Date = new Date()): { from: string; to: string } {
   const from = vnDay(now);
-  const weekday = ((new Date(`${from}T00:00:00Z`).getUTCDay() + 6) % 7) + 1; // Monday 1 ... Sunday 7
-  const to = new Date(Date.parse(`${from}T00:00:00Z`) + (7 - weekday) * 86_400_000).toISOString().slice(0, 10);
+  const to = new Date(Date.parse(`${from}T00:00:00Z`) + (WEEK_WINDOW_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
   return { from, to };
 }
 

@@ -13,6 +13,8 @@ export function errorHandler(
     return res.status(400).json({
       success: false,
       error: "Validation Error",
+      // The first issue's text, so the app can show it (e.g. "Số lượng tối đa là 1.000.000.").
+      message: err.issues[0]?.message,
       details: err.issues.map((e) => ({
         path: e.path.join("."),
         message: e.message,

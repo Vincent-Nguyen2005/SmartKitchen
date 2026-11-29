@@ -6,6 +6,7 @@ import { imageUrlProblem, MAX_IMAGE_URL_LENGTH } from "../lib/image-url";
 /** Path of a dish image uploaded in Quản trị (admin-service /recipe-images, random 128-bit file name). */
 export const ADMIN_RECIPE_IMAGE = /^\/api\/admin\/recipe-images\/[a-f0-9]{32}\.jpg$/;
 import { menuUsageCheck, type RecipeUsageCheck } from "../lib/menu-usage";
+import { recipeImageCleanup, type RecipeImageCleanup } from "../lib/recipe-image-cleanup";
 import { seedRecipes } from "../seed/recipes.data";
 
 const recipeUnits = ["GRAM", "KILOGRAM", "MILLILITER", "LITER", "PIECE", "PACK", "BOTTLE", "CAN", "BOX"] as const;
@@ -172,8 +173,9 @@ const starterKey = (name: string) => name.trim().toLocaleLowerCase("vi");
 /**
  * Permanent delete, only when no saved menu or dislike history points at the dish (else RecipeInUseError; the admin
  * can hide it instead). A deleted starter dish gets a tombstone so the startup seed does not create it again.
+ * Afterwards admin-service removes the dish's uploaded image (lib/recipe-image-cleanup.ts).
  */
-export async function deleteRecipe(id: string, client: PrismaClient = prisma, checkUsage: RecipeUsageCheck = menuUsageCheck): Promise<void> {
+export async function deleteRecipe(id: string, client: PrismaClient = prisma, checkUsage: RecipeUsageCheck = menuUsageCheck, cleanupImage: RecipeImageCleanup = recipeImageCleanup): Promise<void> {
   const recipe = await client.recipe.findUnique({ where: { id }, select: { id: true, name: true } });
   if (!recipe) throw new RecipeNotFoundError();
   const usage = await checkUsage(recipe.id);
@@ -188,4 +190,6 @@ export async function deleteRecipe(id: string, client: PrismaClient = prisma, ch
     if (result.count === 0) throw new RecipeNotFoundError();
     if (isStarter) await tx.deletedStarterRecipe.upsert({ where: { nameKey: key }, update: { deletedAt: new Date() }, create: { nameKey: key, name: recipe.name } });
   });
+  // Its uploaded image (admin-service) goes too; best effort, never fails the delete (QA 2026-11, L4).
+  await cleanupImage(recipe.id);
 }

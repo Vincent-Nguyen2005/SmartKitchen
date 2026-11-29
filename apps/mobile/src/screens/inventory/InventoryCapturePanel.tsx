@@ -27,6 +27,7 @@ import { createServerSearch, type ServerSearch } from "../../services/localSearc
 import { CAMERA_PERMISSION_TEXT, takeItemPhoto, type PhotoPickResult } from "./inventoryPhoto";
 import { catalogProductNamed, catalogUnitForName, dayFromToday, matchCatalog, unitFromCatalog } from "./catalogSuggest";
 import { choiceFor, choiceLabel, kitchenAmount, storedUnitLabel, UNIT_CHOICES } from "./unitChoices";
+import { MAX_KHO_QUANTITY } from "./itemForm";
 import { useConfirm } from "../../components/ConfirmDialog";
 
 const isWeb = Platform.OS === "web";
@@ -306,6 +307,7 @@ export default function InventoryCapturePanel({ familyId, accessToken, onSaved, 
     if (!familyId || !accessToken) { setNote("Đăng nhập và tạo hoặc tham gia gia đình để lưu vào kho."); return null; }
     if (!itemName.trim()) { setNote("Nhập tên thực phẩm trước khi lưu."); return null; }
     if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0) { setNote("Số lượng phải lớn hơn 0."); return null; }
+    if (parsedQuantity > MAX_KHO_QUANTITY) { setNote("Số lượng tối đa là 1.000.000."); return null; }
     setBusy(true);
     setNote(null);
     setSuccess(null);

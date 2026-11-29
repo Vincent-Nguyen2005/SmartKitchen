@@ -78,7 +78,7 @@ Gateway-generated errors are JSON: `{ "error": "<CODE>", ... }`.
 | `PORT` | 4000 | Listen port |
 | `JWT_SECRET` | — (required in production) | HS256 secret, must equal auth-service's |
 | `<NAME>_SERVICE_URL` | `http://localhost:40xx` | One per service (see `apps/gateway/.env.example`) |
-| `CORS_ORIGINS` | `*` | Allowed origins, comma separated |
+| `CORS_ORIGINS` | `http://localhost:8081,http://127.0.0.1:8081` | Allowed browser origins, comma separated; `*` is ignored; local Expo dev origins (localhost, port ≥ 8081) are always allowed |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` / `AUTH_RATE_LIMIT_MAX` | 60000 / 100 / 20 | Rate limits |
 | `CACHE_TTL_SECONDS` / `CACHE_MAX_ITEMS` | 30 / 100 | Response cache |
 | `TRUST_PROXY` | false | Trust `X-Forwarded-For` |

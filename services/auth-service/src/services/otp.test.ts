@@ -45,8 +45,8 @@ const pending = () => {
         return { count: 1 };
       },
     },
-    refreshToken: { create: async () => ({}) },
-    session: { create: async () => ({}) },
+    refreshToken: { create: async () => ({ id: "t1" }), findMany: async () => [], deleteMany: async () => ({ count: 0 }) },
+    session: { create: async () => ({}), count: async () => 0, deleteMany: async () => ({ count: 0 }) },
     $transaction: async (run: unknown) => (Array.isArray(run) ? Promise.all(run) : (run as (tx: unknown) => Promise<unknown>)(prisma)),
   };
   const mail = { sendOtpEmail: async () => undefined } as unknown as MailService;

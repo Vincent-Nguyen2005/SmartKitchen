@@ -1,6 +1,6 @@
 import { amountText } from "../shopping-cart/unitDisplay";
 
-/** GET /api/menus/week-missing (menu-service): missing ingredients from today through Sunday. */
+/** GET /api/menus/week-missing (menu-service): missing ingredients for the next 7 days (today + 6, a rolling window). */
 export type WeekMissingItem = {
   name: string;
   /** In the sale unit for sold, converted items (equal to cartQuantity); else in the recipe unit. */
@@ -20,6 +20,18 @@ export type WeekMissingItem = {
   unitMismatch: boolean;
 };
 export type WeekMissing = { from: string; to: string; count: number; items: WeekMissingItem[]; unconverted?: Array<{ name: string; productId: string; recipeUnit: string; saleUnit: string }> };
+
+/** "29/11" from "2026-11-29". */
+const dayMonth = (day: string): string => day.slice(5, 10).split("-").reverse().join("/");
+
+/**
+ * The window "Cần mua tuần này" covers, as the screen subtitle and the Thông báo card show it:
+ * "7 ngày tới · 29/11 – 05/12" (from / to come from GET /week-missing, so the label always matches the counted days).
+ */
+export const weekWindowLabel = (from: string, to: string): string => `7 ngày tới · ${dayMonth(from)} – ${dayMonth(to)}`;
+
+/** The Thông báo card's title; its meta line is weekWindowLabel. */
+export const weekFeedTitle = (count: number): string => `Cần mua: còn thiếu ${count} nguyên liệu`;
 
 /** Goes into Giỏ hàng: sold, converted to the sale unit, with an amount. */
 export const isPurchasable = (item: WeekMissingItem): boolean =>

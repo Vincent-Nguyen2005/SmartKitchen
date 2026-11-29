@@ -8,7 +8,7 @@ import { CardCaption, cardImageStyle, ImagePlaceholder, ProductCard, useCardGrid
 import { errorMessage } from "./gatewayApi";
 import { useGatewayApi } from "./useGatewayApi";
 import { Button, EmptyState, ScreenState, styles } from "./ui";
-import { cartLines, missingLine, skipNote, type WeekMissing } from "./weekShopping";
+import { cartLines, missingLine, skipNote, weekWindowLabel, type WeekMissing } from "./weekShopping";
 
 export type { WeekMissing, WeekMissingItem } from "./weekShopping";
 
@@ -18,10 +18,9 @@ type Props = {
   onOpenCart: () => void;
 };
 
-const shortDay = (day: string): string => day.slice(5).split("-").reverse().join("/");
 
 /**
- * "Cần mua tuần này": what the family's menus need until Sunday and Kho does not cover. Each card has ONE line,
+ * "Cần mua tuần này": what the family's menus need in the next 7 days (today + 6) and Kho does not cover. Each card has ONE line,
  * the missing amount in the product's sale unit ("Thiếu 6 kg", "Thiếu 2 gói"), and that is exactly what "Thêm vào
  * Giỏ hàng" adds (a line already in the cart is raised to at least that, never doubled). Items not sold in Đi chợ
  * ("Chưa có bán") or not convertible to the sale unit keep their recipe unit, get a short note and are not added.
@@ -72,7 +71,7 @@ export default function WeekShoppingScreen({ onBack, onOpenCart }: Props): React
         <IconButton icon={ChevronLeft} accessibilityLabel="Quay lại Thông báo" onPress={onBack} />
         <View style={local.flex}>
           <Text style={styles.headline} accessibilityRole="header">Cần mua tuần này</Text>
-          {data ? <Text style={styles.caption}>Thực đơn từ {shortDay(data.from)} đến {shortDay(data.to)}</Text> : null}
+          {data ? <Text style={styles.caption}>{weekWindowLabel(data.from, data.to)}</Text> : null}
         </View>
       </View>
       {loading ? (
@@ -88,7 +87,7 @@ export default function WeekShoppingScreen({ onBack, onOpenCart }: Props): React
           columnWrapperStyle={cardGrid.columns > 1 ? { gap: cardGrid.gap } : undefined}
           contentContainerStyle={[local.list, { gap: cardGrid.gap }]}
           keyExtractor={(item) => `${item.productId ?? item.name}|${item.unit}`}
-          ListEmptyComponent={<EmptyState fill icon={CircleCheck} text="Kho đã đủ nguyên liệu cho thực đơn tuần này." />}
+          ListEmptyComponent={<EmptyState fill icon={CircleCheck} text="Kho đã đủ nguyên liệu cho thực đơn 7 ngày tới." />}
           renderItem={({ item }) => {
             // One line: the missing amount in the sale unit (= what goes into Giỏ hàng). A note only for skipped items.
             const note = skipNote(item);

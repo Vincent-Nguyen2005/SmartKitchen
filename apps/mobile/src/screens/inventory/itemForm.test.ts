@@ -25,3 +25,9 @@ test("manual item: errors name the field (shown inline, input kept)", () => {
 test("the storage place is no longer part of the sheet: the update never sends it", () => {
   assert.equal("storageLocation" in manualPatch(fields(), "BOX"), false);
 });
+
+test("quantity is capped at 1 000 000 like the cart and the server (QA 2026-11, L3)", () => {
+  assert.equal(manualPatch(fields({ quantity: "1000000" }), "BOX").quantity, 1_000_000);
+  assert.equal(fieldOf(() => manualPatch(fields({ quantity: "1000000,5" }), "BOX")), "quantity");
+  assert.throws(() => manualPatch(fields({ quantity: "1e12" }), "BOX"), /Số lượng tối đa là 1\.000\.000\./);
+});

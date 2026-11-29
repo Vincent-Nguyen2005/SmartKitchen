@@ -36,13 +36,14 @@ test("refresh rotates the token (old one revoked, reuse rejected) and the new on
         tokens.splice(index, 1);
         return { count: 1 };
       },
+      findMany: async () => tokens.map((row) => ({ ...row, createdAt: new Date() })),
       create: async ({ data }: { data: { token: string; userId: string; expiresAt: Date } }) => {
         const row = { id: String(nextId++), ...data };
         tokens.push(row);
         return row;
       },
     },
-    session: { create: async () => ({}) },
+    session: { create: async () => ({}), findFirst: async () => null, count: async () => 0, deleteMany: async () => ({ count: 0 }) },
     $transaction: async (operation: unknown) => (typeof operation === "function" ? operation(db) : Promise.all(operation as Promise<unknown>[])),
   } as unknown as PrismaClient;
   const service = new AuthService(db, "test-secret");

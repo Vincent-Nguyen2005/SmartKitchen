@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma";
+import { fitsKhoLimit, KHO_MERGE_TOO_LARGE_MESSAGE, MAX_KHO_QUANTITY } from "../lib/quantity-limit";
 import { normalizeName } from "../lib/names";
 import { PhotoStorage, managedPhotoFileName } from "./photo-storage.service";
 import { normalizeUnitLabel } from "../lib/unit-label";
@@ -177,12 +178,14 @@ export class ItemsService {
       }
       if (previous.unit !== input.unit) throw httpError(409, "UNIT_MISMATCH", "Units differ; add a new row instead.");
       const consumed = previous.status === "CONSUMED";
+      // A live row keeps its stock: the sum must stay within the Kho maximum (a used-up row restarts at input.quantity).
+      if (!consumed && !fitsKhoLimit(previous.quantity, input.quantity)) throw httpError(400, "QUANTITY_TOO_LARGE", KHO_MERGE_TOO_LARGE_MESSAGE);
       // A used-up bought row restarted by hand holds only manual stock now: it becomes an editable manual row.
       const becomesManual = consumed && previous.origin === "PURCHASE";
       const keepEarlier = input.expiryDate && (!previous.expiryDate || input.expiryDate < previous.expiryDate);
       const changed = await transaction.foodItem.updateMany({
         // The status is part of the condition, so a row that changed meanwhile is not merged with the wrong rule.
-        where: { id, familyId, deletedAt: null, unit: input.unit, status: previous.status, ...mergeableInKhoFilter() },
+        where: { id, familyId, deletedAt: null, unit: input.unit, status: previous.status, ...(consumed ? {} : { quantity: { lte: MAX_KHO_QUANTITY - input.quantity } }), ...mergeableInKhoFilter() },
         data: consumed
           ? { quantity: input.quantity, expiryDate: input.expiryDate ?? null, status: statusForExpiry(input.expiryDate), ...(becomesManual ? { origin: "MANUAL" as const, purchasedAt: null } : {}) }
           : { quantity: { increment: input.quantity }, ...(keepEarlier ? { expiryDate: input.expiryDate } : {}) },

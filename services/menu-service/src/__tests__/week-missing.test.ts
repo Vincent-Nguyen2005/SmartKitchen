@@ -158,9 +158,12 @@ test("items not sold in Đi chợ have no product, image, price or cart quantity
   assert.deepEqual([item.productId, item.imageUrl, item.price, item.cartQuantity, item.saleUnit], [null, null, null, null, null]);
 });
 
-test("week range: today through Sunday (Vietnam days); dishes outside it are ignored", () => {
-  assert.deepEqual(weekRange(new Date("2026-11-25T03:00:00Z")), { from: "2026-11-25", to: "2026-11-29" });
-  assert.deepEqual(weekRange(new Date("2026-11-29T16:30:00Z")), { from: "2026-11-29", to: "2026-11-29" }); // Sunday 23:30 in Vietnam: just today
+test("week range: a rolling 7 days from today (Vietnam days), Sundays included; dishes outside it are ignored", () => {
+  assert.deepEqual(weekRange(new Date("2026-11-25T03:00:00Z")), { from: "2026-11-25", to: "2026-12-01" }); // Wednesday
+  assert.deepEqual(weekRange(new Date("2026-11-29T03:00:00Z")), { from: "2026-11-29", to: "2026-12-05" }); // Sunday: the coming week, not just today
+  assert.deepEqual(weekRange(new Date("2026-11-29T16:30:00Z")), { from: "2026-11-29", to: "2026-12-05" }); // Sunday 23:30 in Vietnam
+  assert.deepEqual(weekRange(new Date("2026-11-29T17:30:00Z")), { from: "2026-11-30", to: "2026-12-06" }); // Monday 00:30 in Vietnam
+  assert.deepEqual(weekRange(new Date("2026-12-28T03:00:00Z")), { from: "2026-12-28", to: "2027-01-03" }); // across the year
   const menus = [
     { startDate: new Date("2026-11-24T00:00:00Z"), servings: 2, items: [{ recipeId: "r1", dayOfWeek: 2, details: null }] }, // Tuesday: before today
     { startDate: new Date("2026-11-26T00:00:00Z"), servings: 2, items: [{ recipeId: "r1", dayOfWeek: 4, details: null }] }, // Thursday

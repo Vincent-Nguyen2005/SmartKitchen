@@ -22,6 +22,7 @@ import {
   vietnamWeekStart,
   withoutDismissed,
 } from "./feedSelection";
+import { weekFeedTitle, weekWindowLabel } from "./weekShopping";
 import { notificationSelectionBar } from "./selectionStore";
 
 export type AppNotification = {
@@ -54,7 +55,7 @@ const promotionTitle = (promotion: Promotion): string => {
 };
 
 type FeedEntry =
-  | { kind: "week"; key: string; count: number; weekStart: string }
+  | { kind: "week"; key: string; count: number; weekStart: string; window: string | null }
   | { kind: "expiry"; key: string; item: ExpiringInventoryItem }
   | { kind: "notification"; key: string; item: AppNotification }
   | { kind: "promotion"; key: string; item: Promotion };
@@ -92,6 +93,8 @@ export default function NotificationFeed({ onOpenInventoryItem, onChanged, onOpe
   const [graceDays, setGraceDays] = useState(0);
   // Missing ingredients for this week's menus (computed on read by menu-service; nothing is stored or pushed).
   const [weekMissing, setWeekMissing] = useState(0);
+  // "7 ngày tới · dd/MM – dd/MM": the same window as the count (from / to of GET /week-missing).
+  const [weekWindow, setWeekWindow] = useState<string | null>(null);
   // Dismissed computed items (week / expiry / promotion keys, see feedSelection.ts).
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -117,7 +120,7 @@ export default function NotificationFeed({ onOpenInventoryItem, onChanged, onOpe
       api.get<Page<AppNotification>>(`/api/notifications/notifications${query({ page: 1, limit: PAGE_SIZE })}`),
       api.get<Page<Promotion>>(`/api/notifications/promotions${query({ active: true, page: 1, limit: PROMOTION_LIMIT })}`),
       accessToken && family?.id ? inventoryApi.expiring(accessToken, family.id, EXPIRY_ALERT_DAYS) : Promise.resolve(null),
-      family?.id ? api.get<{ count: number }>("/api/menus/week-missing") : Promise.resolve({ count: 0 }),
+      family?.id ? api.get<{ count: number; from?: string; to?: string }>("/api/menus/week-missing") : Promise.resolve({ count: 0 } as { count: number; from?: string; to?: string }),
       api.get<{ keys: string[] }>("/api/notifications/notifications/dismissals"),
     ]);
     if (id !== requestId.current) return; // a newer request replaced this one
@@ -134,6 +137,7 @@ export default function NotificationFeed({ onOpenInventoryItem, onChanged, onOpe
     if (dismissedResult.status === "fulfilled") setDismissed(new Set(dismissedResult.value.keys));
     // A failed check just hides the item (no error banner for it).
     setWeekMissing(weekResult.status === "fulfilled" ? weekResult.value.count : 0);
+    setWeekWindow(weekResult.status === "fulfilled" && weekResult.value.from && weekResult.value.to ? weekWindowLabel(weekResult.value.from, weekResult.value.to) : null);
     const failure = [notificationResult, promotionResult, expiringResult].find((result) => result.status === "rejected");
     // Rate limited even after the transport's retry: keep what is shown, a small notice, one more try a bit later.
     if (failure && failure.status === "rejected" && isRateLimited(failure.reason)) {
@@ -194,9 +198,9 @@ export default function NotificationFeed({ onOpenInventoryItem, onChanged, onOpe
       ...promotions.filter((item) => !notifiedPromotions.has(item.id)).map((item) => ({ entry: { kind: "promotion", key: `promotion-${item.id}`, item } as FeedEntry, at: item.startsAt })),
     ].sort((first, second) => second.at.localeCompare(first.at)).map(({ entry }) => entry);
     // One "Tuần này còn thiếu" item at the top when something is missing; none when N = 0.
-    const week: FeedEntry[] = weekMissing > 0 ? [{ kind: "week", key: "week-missing", count: weekMissing, weekStart: vietnamWeekStart() }] : [];
+    const week: FeedEntry[] = weekMissing > 0 ? [{ kind: "week", key: "week-missing", count: weekMissing, weekStart: vietnamWeekStart(), window: weekWindow }] : [];
     return withoutDismissed([...week, ...alerts, ...unread, ...rest], dismissed);
-  }, [notifications, promotions, expiring, graceDays, weekMissing, dismissed]);
+  }, [notifications, promotions, expiring, graceDays, weekMissing, weekWindow, dismissed]);
 
   // ---- Selection mode ----
   const exitSelection = useCallback(() => dispatchSelection({ type: "exit" }), []);
@@ -326,8 +330,9 @@ type FeedRowProps = {
 const FeedRow = memo(function FeedRow({ entry, selected, onPress, onLongPress }: FeedRowProps): React.JSX.Element {
   const common = { selected, onPress: () => onPress(entry), onLongPress: () => onLongPress(entry) };
   if (entry.kind === "week") {
-    const text = `Tuần này còn thiếu ${entry.count} nguyên liệu`;
-    return <FeedCard {...common} icon={<AppIcon icon={ShoppingCart} color={colors.primary} />} meta="Thực đơn tuần · Cần mua" title={text} accessibilityLabel={`${text}. Chạm để xem danh sách cần mua`} />;
+    const text = weekFeedTitle(entry.count);
+    const meta = entry.window ?? "7 ngày tới";
+    return <FeedCard {...common} icon={<AppIcon icon={ShoppingCart} color={colors.primary} />} meta={meta} title={text} accessibilityLabel={`${text}, ${meta}. Chạm để xem danh sách cần mua`} />;
   }
   if (entry.kind === "expiry") {
     const text = expiryText(entry.item);

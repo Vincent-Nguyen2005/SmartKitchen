@@ -8,7 +8,7 @@ import { familyRoleLabel, isFamilyOwner, leaveConfirm, ownerLeaveNotice } from "
 
 /** ADMIN only appears in older data and is shown and treated as a member (family roles are owner and member). */
 export type FamilyRole = "OWNER" | "ADMIN" | "MEMBER";
-export type FamilyMemberSummary = { id: string; userId: string; role: FamilyRole; joinedAt?: string; displayName?: string | null; email?: string | null; avatarUrl?: string | null };
+export type FamilyMemberSummary = { id: string; userId: string; role: FamilyRole; joinedAt?: string; displayName?: string | null; avatarUrl?: string | null };
 export type FamilySummary = { id: string; name: string; code: string; members: FamilyMemberSummary[]; currentUserRole?: FamilyRole };
 
 type Props = {

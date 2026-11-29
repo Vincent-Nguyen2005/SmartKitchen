@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma";
+import { fitsKhoLimit } from "../lib/quantity-limit";
 import { Prisma, type Unit } from "../../node_modules/.prisma/client-inventory";
 import { ApplyPurchaseInput } from "../validators/purchase.validator";
 import { MERGEABLE_STATUSES, statusForExpiry } from "./items.service";
@@ -67,7 +68,11 @@ export class PurchasesService {
           orderBy: { createdAt: "asc" },
         });
         const rank = (row: { status: string; unit: string }) => (row.status === "CONSUMED" ? 2 : 0) + (row.unit === input.unit ? 0 : 1);
-        const previous = [...candidates].sort((left, right) => rank(left) - rank(right))[0] ?? null;
+        // A delivered purchase is never refused: a live row the purchase would push past the Kho maximum is skipped
+        // (the stock then joins another row or starts a new one; a used-up row restarts at the bought quantity).
+        const fits = (row: { status: string; unit: string; quantity: number }) =>
+          row.status === "CONSUMED" || fitsKhoLimit(row.quantity, convertQuantity(input.quantity, input.unit, row.unit) ?? input.quantity);
+        const previous = [...candidates].filter(fits).sort((left, right) => rank(left) - rank(right))[0] ?? null;
         const added = previous ? convertQuantity(input.quantity, input.unit, previous.unit) ?? input.quantity : input.quantity;
         const oldValue = previous ? { quantity: previous.quantity, status: previous.status } : null;
         const purchasedAt = new Date();

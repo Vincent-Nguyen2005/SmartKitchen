@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { PIECE_WORDS } from "../lib/unit-label";
+import { KHO_QUANTITY_TOO_LARGE_MESSAGE, MAX_KHO_QUANTITY } from "../lib/quantity-limit";
+
+/** A Kho quantity: finite, >= 0, at most MAX_KHO_QUANTITY (same cap as the cart). */
+const khoQuantity = () => z.number().finite().min(0).max(MAX_KHO_QUANTITY, KHO_QUANTITY_TOO_LARGE_MESSAGE);
 
 const UnitEnum = z.enum([
   "GRAM",
@@ -25,11 +29,11 @@ export const createItemSchema = z.object({
   familyId: z.string().guid(),
   name: z.string().trim().min(1, "Name is required").max(100),
   description: z.string().max(500).optional(),
-  quantity: z.number().finite().min(0).default(0),
+  quantity: khoQuantity().default(0),
   unit: UnitEnum.default("PIECE"),
   /** PIECE only: "quả", "trái", "bìa", "nải" ("cái" / null = the plain word); ignored for other units. */
   unitLabel: z.enum(PIECE_WORDS).nullable().optional(),
-  minQuantity: z.number().finite().min(0).optional(),
+  minQuantity: khoQuantity().optional(),
   categoryId: z.string().guid().optional(),
   /** Free-text group ("Nhóm"), e.g. "Rau củ"; the matching category is created on first use. */
   categoryName: z.string().trim().min(1).max(50).optional(),
@@ -46,7 +50,7 @@ export const createItemSchema = z.object({
 // zod 4 keeps .default() inside .partial(): without these overrides an update that omits quantity / unit / storage
 // place would reset them to 0 / PIECE / FRIDGE (quantity 0 even marks the row used up). Same constraints, no default.
 export const updateItemSchema = createItemSchema.omit({ familyId: true, expiryDate: true }).extend({
-  quantity: z.number().finite().min(0),
+  quantity: khoQuantity(),
   unit: UnitEnum,
   storageLocation: StorageLocationEnum,
 }).partial().extend({
@@ -65,7 +69,7 @@ export const matchItemQuerySchema = z.object({
 
 /** POST /items/:id/add ("Cộng thêm"): quantity in the item's own unit; optional expiry of the added stock. */
 export const addQuantitySchema = z.object({
-  quantity: z.number().finite().positive().max(1_000_000),
+  quantity: z.number().finite().positive().max(MAX_KHO_QUANTITY, KHO_QUANTITY_TOO_LARGE_MESSAGE),
   unit: UnitEnum,
   expiryDate: z.string().datetime().optional().transform((value) => (value ? new Date(value) : undefined)),
 });
