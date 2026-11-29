@@ -14,7 +14,8 @@ import {
 } from "react-native";
 import { authErrorMessage } from "./authError";
 import { AppIcon, colors, typography } from "../../theme";
-import AuthBrandHeader from "./AuthBrandHeader";
+import AuthBrandHeader, { useAuthTopOffset } from "./AuthBrandHeader";
+import { brandMarginBelowBack } from "./authBrand";
 
 type AuthNavigation = { navigate: (screen: "Login") => void };
 type Props = {
@@ -30,6 +31,7 @@ export default function RegisterScreen({
   navigation,
   onSubmit,
 }: Props): React.JSX.Element {
+  const topOffset = useAuthTopOffset();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -74,7 +76,8 @@ export default function RegisterScreen({
             <AppIcon icon={ArrowLeft} color="#2F6B5F" />
             <Text style={styles.backText}>Quay lại</Text>
           </Pressable>
-          <View style={styles.logo}><AuthBrandHeader variant="compact" /></View>
+          {/* Logo top at the shared top offset (same as Đăng nhập), under "Quay lại". */}
+          <View style={{ marginTop: brandMarginBelowBack(topOffset) }}><AuthBrandHeader variant="compact" /></View>
           <Text style={styles.title}>Đăng ký</Text>
           <TextInput
             onChangeText={setFullName}
@@ -181,7 +184,6 @@ const styles = StyleSheet.create({
   content: { alignSelf: "center", flexGrow: 1, maxWidth: 560, padding: 24, width: "100%" },
   backButton: { alignItems: "center", alignSelf: "flex-start", backgroundColor: "#FFFFFF", borderColor: "#DCE3DE", borderRadius: 12, borderWidth: 1, flexDirection: "row", gap: 8, minHeight: 44, paddingHorizontal: 12 },
   backText: { color: "#2F6B5F", fontSize: typography.bodySmall.fontSize, fontWeight: "700" },
-  logo: { marginTop: 30 },
   title: { ...typography.pageTitle, color: colors.text, marginBottom: 24, textAlign: "center" },
   input: {
     backgroundColor: "#FFFFFF",

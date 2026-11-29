@@ -15,7 +15,7 @@ import { ApiError } from "../../services/api";
 import { authErrorMessage } from "./authError";
 import { Eye, EyeOff } from "lucide-react-native";
 import { typography } from "../../theme";
-import AuthBrandHeader from "./AuthBrandHeader";
+import AuthBrandHeader, { useAuthTopOffset } from "./AuthBrandHeader";
 import { LOGIN_FORM_GAP } from "./authBrand";
 
 type AuthNavigation = { navigate: (screen: "Register") => void };
@@ -32,6 +32,7 @@ export default function LoginScreen({
   onVerificationRequired,
   onForgotPassword,
 }: Props): React.JSX.Element {
+  const topOffset = useAuthTopOffset();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -62,8 +63,8 @@ export default function LoginScreen({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.container}
       >
-        <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {/* Brand, title and form centred in the space above the pinned "Đăng ký" footer (scrolls with the keyboard open). */}
+        {/* Logo top at the shared top offset (authTopOffset); free space below the button, "Đăng ký" pinned at the bottom. */}
+        <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.content, { paddingTop: topOffset }]} keyboardShouldPersistTaps="handled">
         <View style={styles.main}>
           {/* No visible title: the brand block names the screen for screen readers ("Đăng nhập"). */}
           <AuthBrandHeader variant="large" bottomGap={LOGIN_FORM_GAP} screenLabel="Đăng nhập" />
@@ -144,8 +145,8 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "#F7F8F4" },
   container: { flex: 1 },
   content: { flexGrow: 1, maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
-  // Takes the free height and centres the group in it; with the keyboard open there is none, and the screen scrolls.
-  main: { flexGrow: 1, justifyContent: "center", paddingVertical: 12 },
+  // Anchored to the top; takes the free height below the button (none with the keyboard open: the screen scrolls).
+  main: { flexGrow: 1, paddingBottom: 12 },
   emailRow: {
     alignItems: "center",
     backgroundColor: "#FFFFFF",
