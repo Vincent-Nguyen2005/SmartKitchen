@@ -8,6 +8,29 @@
 param([switch]$Check)
 $ErrorActionPreference = "Stop"
 
+# Native commands (docker / psql) report through $LASTEXITCODE only. Some failures are EXPECTED (the old default
+# password must be refused), and Windows PowerShell 5.1 turns a native command's stderr into a terminating
+# NativeCommandError under "Stop" when it is redirected; pwsh 7.3+ may also throw on a non-zero exit code when
+# $PSNativeCommandUseErrorActionPreference is on. Invoke-Native runs one call with both relaxed, discards all output
+# and returns the exit code, so the caller decides. Nothing secret is passed as an argument (values travel only as
+# environment variables forwarded by name).
+function Invoke-Native {
+    # -InputText is piped into the command; the scriptblock passes it on with `$input | docker ...` (stdin of docker).
+    param([Parameter(Mandatory)][scriptblock]$Command, [string]$InputText = $null)
+    $previousPreference = $ErrorActionPreference
+    $previousNative = Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    try {
+        $ErrorActionPreference = "Continue"
+        if ($null -ne $previousNative) { $global:PSNativeCommandUseErrorActionPreference = $false }
+        if ($null -ne $InputText -and $InputText -ne "") { $InputText | & $Command 2>&1 | Out-Null }
+        else { & $Command 2>&1 | Out-Null }
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+        if ($null -ne $previousNative) { $global:PSNativeCommandUseErrorActionPreference = $previousNative }
+    }
+}
+
 $Project = "smartkitchen"
 $Databases = [ordered]@{
     "auth-db" = "auth_db"; "family-db" = "family_db"; "inventory-db" = "inventory_db"; "nutrition-db" = "nutrition_db"
@@ -39,22 +62,21 @@ try {
     $env:NEW_PG_PASSWORD = $password
     foreach ($service in $Databases.Keys) {
         $database = $Databases[$service]
-        docker compose -p $Project exec -T $service pg_isready -U postgres -d $database *> $null
-        if ($LASTEXITCODE -ne 0) { Write-Host "FAIL ${service}: not running / not ready" -ForegroundColor Red; $failures++; continue }
+        $ready = Invoke-Native { docker compose -p $Project exec -T $service pg_isready -U postgres -d $database }
+        if ($ready -ne 0) { Write-Host "FAIL ${service}: not running / not ready" -ForegroundColor Red; $failures++; continue }
         if ($Check) { Write-Host "OK   ${service}: reachable" -ForegroundColor Green; continue }
 
         # ALTER USER through the local socket (trusted inside the container); the value comes from the environment.
         $sql = "\getenv pw NEW_PG_PASSWORD`nALTER USER postgres WITH PASSWORD :'pw';`n"
-        $sql | docker compose -p $Project exec -T -e NEW_PG_PASSWORD $service psql -v ON_ERROR_STOP=1 -q -U postgres -d $database *> $null
-        if ($LASTEXITCODE -ne 0) { Write-Host "FAIL ${service}: ALTER USER failed" -ForegroundColor Red; $failures++; continue }
+        $altered = Invoke-Native -InputText $sql { $input | docker compose -p $Project exec -T -e NEW_PG_PASSWORD $service psql -v ON_ERROR_STOP=1 -q -U postgres -d $database }
+        if ($altered -ne 0) { Write-Host "FAIL ${service}: ALTER USER failed" -ForegroundColor Red; $failures++; continue }
 
         # Verify over the network name (password authentication, not the trusted loopback): new works, old default fails.
         $env:PGPASSWORD = $password
-        docker compose -p $Project exec -T -e PGPASSWORD $service psql -h $service -U postgres -d $database -tAc "select 1" *> $null
-        $newWorks = $LASTEXITCODE -eq 0
+        $newWorks = (Invoke-Native { docker compose -p $Project exec -T -e PGPASSWORD $service psql -h $service -U postgres -d $database -tAc "select 1" }) -eq 0
         $env:PGPASSWORD = "postgres"
-        docker compose -p $Project exec -T -e PGPASSWORD $service psql -h $service -U postgres -d $database -tAc "select 1" *> $null
-        $oldWorks = $LASTEXITCODE -eq 0
+        # Expected to FAIL (non-zero exit, error text on stderr): that is the success case here.
+        $oldWorks = (Invoke-Native { docker compose -p $Project exec -T -e PGPASSWORD $service psql -h $service -U postgres -d $database -tAc "select 1" }) -eq 0
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         if (-not $newWorks) { Write-Host "FAIL ${service}: login with the new password failed" -ForegroundColor Red; $failures++ }
         elseif ($oldWorks) { Write-Host "FAIL ${service}: the old default password still works" -ForegroundColor Red; $failures++ }

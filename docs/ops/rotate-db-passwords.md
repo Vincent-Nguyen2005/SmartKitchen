@@ -15,6 +15,8 @@ A database keeps the password it had when its volume was created. Changing `.env
 
 ## Steps (Huy)
 
+Run the commands from **PowerShell**: Windows PowerShell 5.1 or pwsh 7, opened in the repository root. `.ps1` scripts don't run from `cmd.exe`. If the execution policy blocks the script, run it as `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ops\rotate-db-passwords.ps1 -Check`. On Linux / macOS / Git Bash, use the `.sh` version.
+
 Allow about 5 minutes. Data and volumes are kept. Never use `docker compose down -v`.
 
 1. **Create the password yourself** (hex only; it goes into the URLs):
@@ -58,6 +60,8 @@ Allow about 5 minutes. Data and volumes are kept. Never use `docker compose down
 5. Open the app through ngrok and sign in once to confirm.
 
 **Self-hosted stack** (`docker-compose.prod.yml`): run the same steps with `$env:COMPOSE_FILE = "docker-compose.prod.yml"` (bash: `export COMPOSE_FILE=docker-compose.prod.yml`). The script then uses that file's services.
+
+**Expected errors are handled.** psql prints an authentication error when the script checks that the old default password is refused; that is the success case. The script treats every docker / psql call by its exit code only, so PowerShell never stops on such stderr output (this broke the first version on Windows PowerShell 5.1).
 
 **If a service is unhealthy after step 4:** run step 3 again. A database that was not ready the first time still has the old password. Then run step 4 again.
 
