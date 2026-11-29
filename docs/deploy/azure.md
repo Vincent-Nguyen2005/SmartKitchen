@@ -99,11 +99,16 @@ maxretry = 5
 findtime = 10m
 bantime  = 1h
 EOF
+# Ubuntu 24.04: unit SSH tên là ssh.service; bộ lọc gốc khớp sshd.service (không có log nào) nên sẽ không chặn được ai.
+sudo tee /etc/fail2ban/filter.d/sshd.local > /dev/null <<'EOF'
+[Init]
+journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd
+EOF
 sudo systemctl enable --now fail2ban
 sudo systemctl restart fail2ban
 ```
 
-- **Kiểm tra:** `sudo fail2ban-client status sshd` có dòng `Currently banned` (thường là 0).
+- **Kiểm tra:** `sudo fail2ban-client status sshd` có dòng `Journal matches: _SYSTEMD_UNIT=ssh.service + _COMM=sshd` (nếu thấy `sshd.service` thì jail không thấy lần đăng nhập sai nào) và `Currently banned` (thường là 0).
 - **Nếu lỗi:** xem `sudo journalctl -u fail2ban -n 50`. Lỗi `backend` thường do thiếu gói `python3-systemd`.
 
 ### 2d. Tắt đăng nhập SSH bằng mật khẩu (chỉ dùng key)
