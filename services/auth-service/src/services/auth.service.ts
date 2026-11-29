@@ -172,10 +172,17 @@ export class AuthService {
     return { email: user.email };
   }
 
+  /**
+   * "Quên mật khẩu" and its "Gửi lại mã": always the PASSWORD RESET email (reset subject, wording and 8-digit code) to
+   * the account's own address, also for an account whose registration is not verified yet (before, such an account
+   * got nothing while the app said a code was sent, so the only mail in the inbox was the earlier verification email:
+   * testers saw "the wrong email"). A resend replaces the previous reset code only; the registration code (otp*) is
+   * never touched. Unknown addresses: silent success (no account is revealed); 60 s cooldown as before.
+   */
   async requestPasswordReset(email: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
-    // Do not reveal whether an address has a verified account.
-    if (!user?.isVerified) return;
+    // Do not reveal whether an address has an account.
+    if (!user) return;
     const now = Date.now();
     if (user.resetRequestedAt && now - user.resetRequestedAt.getTime() < PASSWORD_RESET_COOLDOWN_MS) return;
     const code = randomInt(10_000_000, 100_000_000).toString();
@@ -203,7 +210,7 @@ export class AuthService {
 
   async verifyPasswordResetCode(email: string, code: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
-    if (!user?.isVerified || !user.resetCodeHash || !user.resetExpiresAt
+    if (!user || !user.resetCodeHash || !user.resetExpiresAt
       || user.resetExpiresAt <= new Date() || user.resetAttempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
       throw new AuthServiceError("Invalid or expired password reset code", "INVALID_RESET_CODE");
     }
@@ -225,7 +232,8 @@ export class AuthService {
     await this.prisma.$transaction(async (transaction) => {
       const changed = await transaction.user.updateMany({
         where: { id: user.id, resetCodeHash: user.resetCodeHash, resetExpiresAt: { gt: new Date() }, resetAttempts: { lt: PASSWORD_RESET_MAX_ATTEMPTS } },
-        data: { passwordHash, resetCodeHash: null, resetExpiresAt: null, resetRequestedAt: null, resetAttempts: 0 },
+        // The emailed reset code proves the address, like the registration code: the account counts as verified.
+        data: { passwordHash, isVerified: true, resetCodeHash: null, resetExpiresAt: null, resetRequestedAt: null, resetAttempts: 0 },
       });
       if (changed.count !== 1) throw new AuthServiceError("Invalid or expired password reset code", "INVALID_RESET_CODE");
       await transaction.refreshToken.deleteMany({ where: { userId: user.id } });
