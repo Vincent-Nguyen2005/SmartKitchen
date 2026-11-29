@@ -303,8 +303,15 @@ services:
       # ignores a wildcard). CORS_ORIGINS in .env; REMOTE_CORS_ORIGINS is still read for older .env files.
       CORS_ORIGINS: ${CORS_ORIGINS:-${REMOTE_CORS_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      # Map tile proxy (GET /api/map-tiles/{z}/{x}/{y}.png): OpenStreetMap tiles fetched with an identifying
+      # User-Agent / Referer, cached in memory and on the gateway-tile-cache volume (>= 7 days), public, own per-IP limit.
+      MAP_TILE_CACHE_DIR: /var/cache/map-tiles
+      MAP_TILE_CACHE_MAX_MB: ${MAP_TILE_CACHE_MAX_MB:-512}
+      MAP_TILE_RATE_LIMIT_MAX: ${MAP_TILE_RATE_LIMIT_MAX:-600}
+      MAP_TILE_CONTACT: ${MAP_TILE_CONTACT:-https://github.com/Vincent-Nguyen2005/SmartKitchen}
     # Loopback only: Tailscale Funnel on the host forwards public :443 here. Never publish 0.0.0.0:4000.
     ports: ["127.0.0.1:4000:4000"]
+    volumes: [gateway-tile-cache:/var/cache/map-tiles]
     healthcheck: { test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:4000/health || exit 1"], interval: 30s, timeout: 5s, retries: 3, start_period: 30s, start_interval: 5s }
 
 volumes:
@@ -313,6 +320,7 @@ volumes:
   inventory-db-data:
   inventory-uploads:
   admin-uploads:
+  gateway-tile-cache:
   nutrition-db-data:
   meal-diary-db-data:
   recipe-db-data:

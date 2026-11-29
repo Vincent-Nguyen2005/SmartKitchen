@@ -1,5 +1,5 @@
 param(
-    [string]$GatewayUrl = "https://jolliness-jackal-twilight.ngrok-free.dev",
+    [string]$GatewayUrl = "https://baking-onlooker-swinger.ngrok-free.dev",
     [switch]$ConfigureOnly
 )
 
@@ -49,6 +49,9 @@ try {
     }
     catch {
         Write-Warning "Gateway health check failed. Check the gateway and tunnel before signing in: $baseUrl/health"
+        # The gateway listens on 127.0.0.1:4000 only (IPv4). "ngrok http 4000" / "localhost:4000" can resolve to ::1 (IPv6)
+        # and fail with ERR_NGROK_8012, so the tunnel must target 127.0.0.1 explicitly.
+        Write-Warning "Start the tunnel on the host with: ngrok http 127.0.0.1:4000 --url=$baseUrl"
     }
 
     if ($ConfigureOnly) {

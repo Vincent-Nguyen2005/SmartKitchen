@@ -255,13 +255,20 @@ services:
       CACHE_TTL_SECONDS: 30
       CACHE_MAX_ITEMS: 100
       TRUST_PROXY: "false"
+      # Map tile proxy (GET /api/map-tiles/{z}/{x}/{y}.png): OpenStreetMap tiles fetched with an identifying
+      # User-Agent / Referer, cached in memory and on the gateway-tile-cache volume (>= 7 days), public, own per-IP limit.
+      MAP_TILE_CACHE_DIR: /var/cache/map-tiles
+      MAP_TILE_CACHE_MAX_MB: ${MAP_TILE_CACHE_MAX_MB:-512}
+      MAP_TILE_RATE_LIMIT_MAX: ${MAP_TILE_RATE_LIMIT_MAX:-600}
+      MAP_TILE_CONTACT: ${MAP_TILE_CONTACT:-https://github.com/Vincent-Nguyen2005/SmartKitchen}
       # Browser origins allowed to call the API, comma-separated (native apps send no Origin): the web app via the ngrok
       # domain and the Expo web dev server. Never "*" (the gateway ignores a wildcard). Local Expo dev origins
       # (http://localhost:<port >= 8081>) are always allowed. Override with CORS_ORIGINS in .env.
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://jolliness-jackal-twilight.ngrok-free.dev,http://localhost:8081,http://127.0.0.1:8081}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://baking-onlooker-swinger.ngrok-free.dev,http://localhost:8081,http://127.0.0.1:8081}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
     # Only the gateway is published, on the loopback interface (ngrok / cloudflared forward localhost:4000).
     ports: ["127.0.0.1:4000:4000"]
+    volumes: [gateway-tile-cache:/var/cache/map-tiles]
     healthcheck: { test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:4000/health || exit 1"], interval: 5s, timeout: 5s, retries: 10 }
 volumes:
   auth-db-data:
@@ -277,3 +284,4 @@ volumes:
   notification-db-data:
   admin-db-data:
   admin-uploads:
+  gateway-tile-cache:

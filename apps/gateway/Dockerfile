@@ -16,6 +16,8 @@ ENV UV_THREADPOOL_SIZE=32
 COPY --chown=node:node --from=build /app/package*.json ./
 COPY --chown=node:node --from=build /app/node_modules ./node_modules
 COPY --chown=node:node --from=build /app/dist ./dist
+# Map tile disk cache (MAP_TILE_CACHE_DIR, a named volume): owned by node so the volume is writable without root.
+RUN mkdir -p /var/cache/map-tiles && chown node:node /var/cache/map-tiles
 EXPOSE 4000
 USER node
 CMD ["npm", "start"]

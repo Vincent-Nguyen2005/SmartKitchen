@@ -21,6 +21,14 @@ Phương án này dành cho **kiểm thử nội bộ**, không phải hạ tầ
 
    Chia sẻ URL `https://...trycloudflare.com` vừa được in ra. Không mở port forwarding trên router và không chia sẻ trực tiếp cổng 4001/5432.
 
+   **Hoặc dùng ngrok với domain cố định của nhóm** (`baking-onlooker-swinger.ngrok-free.dev`, mặc định trong `apps/mobile/.env.example`, `dev-mobile.ps1` và `CORS_ORIGINS` của `docker-compose.yml`):
+
+   ```powershell
+   ngrok http 127.0.0.1:4000 --url=https://baking-onlooker-swinger.ngrok-free.dev
+   ```
+
+   Luôn ghi rõ `127.0.0.1:4000`, **không** dùng `ngrok http 4000` hay `localhost:4000`: gateway chỉ nghe trên IPv4 `127.0.0.1:4000`, còn `localhost` có thể được phân giải thành IPv6 `::1` (không có gì nghe ở đó), khi đó mọi yêu cầu qua tunnel đều trả 502 `ERR_NGROK_8012`. Kiểm tra: `curl -H "ngrok-skip-browser-warning: 1" https://baking-onlooker-swinger.ngrok-free.dev/health` phải trả 200. Ngrok miễn phí trả trang cảnh báo HTML cho trình duyệt; app gửi header bỏ qua (API) hoặc User-Agent riêng (ảnh bản đồ trong WebView).
+
 ## Trên máy từng thành viên
 
 Từng người có thể chạy giao diện Expo trên máy của mình, nhưng mọi yêu cầu API đều phải tới **cùng một URL tunnel**, không phải `localhost:4000`. Đặt trong `apps/mobile/.env.local` (file riêng, không commit):
