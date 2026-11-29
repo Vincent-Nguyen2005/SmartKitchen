@@ -14,6 +14,7 @@ import {
   updateSettingsController,
   listMenusController,
   weekMissingController,
+  familyNotesController,
 } from "../controllers/menu.controller";
 import { aiSuggestionsController, saveAiDishController, savedAiRecipesController } from "../controllers/ai.controller";
 
@@ -25,6 +26,8 @@ router.post("/ai-suggestions/:dishId/save", saveAiDishController);
 router.get("/ai-recipes", savedAiRecipesController);
 router.get("/kho-hash", khoHashController);
 router.get("/week-missing", weekMissingController);
+// "Lưu ý của cả nhà": distinct allergies / conditions of the caller's family, nothing per member.
+router.get("/family-notes", familyNotesController);
 router.get("/settings", getSettingsController);
 router.put("/settings", updateSettingsController);
 router.post("/:id/items/:itemId/remove", removeMenuItemController);

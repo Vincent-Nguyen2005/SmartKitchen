@@ -5,15 +5,30 @@ import { typography } from "../../theme";
 import CreateOrJoinFamilyScreen from "./CreateOrJoinFamilyScreen";
 import FamilyOverviewScreen from "./FamilyOverviewScreen";
 import ManageMembersScreen from "./ManageMembersScreen";
-import FamilySettingsScreen from "./FamilySettingsScreen";
+import { createGatewayClient } from "../notifications/gatewayApi";
+import { FAMILY_NOTES_PATH, familyNotesText, type FamilyHealthNotes } from "./familyHealthNotes";
 
-type View = "overview" | "setup" | "members" | "settings";
+type View = "overview" | "setup" | "members";
 
 /** A drop-in family flow that binds the existing presentation screens to the live APIs. */
 export default function FamilyScreenFlow(): React.JSX.Element {
   const session = useSession();
   const [view, setView] = useState<View>("overview");
   const [familyError, setFamilyError] = useState("");
+  const [healthNotes, setHealthNotes] = useState<FamilyHealthNotes | null>(null);
+  const familyId = session.family?.id ?? null;
+
+  // "Lưu ý của cả nhà": the members' distinct allergies / conditions (menu-service; nothing per member). Loaded when
+  // the family changes and when the app comes back; a failure just hides the card.
+  useEffect(() => {
+    if (!familyId || !session.accessToken) { setHealthNotes(null); return undefined; }
+    let current = true;
+    const client = createGatewayClient(session.accessToken);
+    const load = () => { void client.get<FamilyHealthNotes>(FAMILY_NOTES_PATH).then((notes) => { if (current) setHealthNotes(notes); }).catch(() => { if (current) setHealthNotes(null); }); };
+    load();
+    const subscription = AppState.addEventListener("change", (state) => { if (state === "active") load(); });
+    return () => { current = false; subscription.remove(); };
+  }, [familyId, session.accessToken]);
 
   useEffect(() => {
     if (!session.ready || !session.user) return;
@@ -63,20 +78,12 @@ export default function FamilyScreenFlow(): React.JSX.Element {
     />;
   }
 
-  if (view === "settings" && session.family) {
-    return <FamilySettingsScreen
-      settings={session.familySettings}
-      onBack={() => setView("overview")}
-      onSave={session.updateFamilySettings}
-    />;
-  }
-
   return <FamilyOverviewScreen
     family={family}
     error={familyError}
     onCreateOrJoin={() => setView("setup")}
     onManageMembers={() => setView("members")}
-    onManageSettings={() => setView("settings")}
+    healthNotes={familyNotesText(healthNotes)}
     onLeave={async () => { await session.leaveFamily(); setView("overview"); }}
     onRegenerateJoinCode={async () => {
       try { await session.regenerateJoinCode(); setFamilyError(""); }

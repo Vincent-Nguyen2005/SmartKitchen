@@ -1,14 +1,13 @@
 import React, { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
-import { ApiError, ApiFamily, ApiFamilySettings, AuthUser, authApi, authCoordinator, familyApi, rateLimitWaitMs, type FamilyQr } from "./api";
+import { ApiError, ApiFamily, AuthUser, authApi, authCoordinator, familyApi, rateLimitWaitMs, type FamilyQr } from "./api";
 import { jwtExpiresAt, REFRESH_LEAD_MS, RefreshRejectedError, refreshDelayMs, refreshWithBackoff, SESSION_EXPIRED_MESSAGE } from "./authSession";
 
 type SessionContextValue = {
   user: AuthUser | null;
   accessToken: string | null;
   family: ApiFamily | null;
-  familySettings: ApiFamilySettings | null;
   pendingVerificationEmail: string | null;
   ready: boolean;
   restoreError: boolean;
@@ -32,7 +31,6 @@ type SessionContextValue = {
   removeMember: (memberId: string) => Promise<void>;
   regenerateJoinCode: () => Promise<void>;
   transferOwnership: (memberId: string) => Promise<void>;
-  updateFamilySettings: (settings: Partial<Omit<ApiFamilySettings, "id" | "familyId" | "createdAt" | "updatedAt">>) => Promise<void>;
   /** "QR gia đình": owner creates / revokes the one-time join QR; others verify a scanned QR and join with it. */
   createFamilyQr: () => Promise<FamilyQr>;
   revokeFamilyQr: (qrToken?: string) => Promise<void>;
@@ -63,7 +61,6 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
   const [user, setUser] = useState<AuthUser | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [family, setFamily] = useState<ApiFamily | null>(null);
-  const [familySettings, setFamilySettings] = useState<ApiFamilySettings | null>(null);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [restoreError, setRestoreError] = useState(false);
@@ -132,7 +129,6 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
     setAccessToken(null);
     setUser(null);
     setFamily(null);
-    setFamilySettings(null);
     setFreshSignIn(false);
     setSessionNotice(SESSION_EXPIRED_MESSAGE);
   }, []);
@@ -207,16 +203,11 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
 
   const loadFamily = useCallback(async () => {
     try {
-      const results = await withToken(async (token) => Promise.all([
-        familyApi.getMine(token),
-        familyApi.getSettings(token),
-      ]));
-      setFamily(results[0].family);
-      setFamilySettings(results[1].settings);
+      const result = await withToken((token) => familyApi.getMine(token));
+      setFamily(result.family);
     } catch (error) {
       if (error instanceof Error && "status" in error && error.status === 404) {
         setFamily(null);
-        setFamilySettings(null);
       }
       else throw error;
     }
@@ -237,7 +228,6 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
   const leaveFamily = useCallback(async () => {
     await withToken((token) => familyApi.leave(token));
     setFamily(null);
-    setFamilySettings(null);
   }, [withToken]);
 
   const removeMember = useCallback(async (memberId: string) => {
@@ -255,10 +245,6 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
     await loadFamily();
   }, [loadFamily, withToken]);
 
-  const updateFamilySettings = useCallback(async (settings: Partial<Omit<ApiFamilySettings, "id" | "familyId" | "createdAt" | "updatedAt">>) => {
-    const result = await withToken((token) => familyApi.updateSettings(token, settings));
-    setFamilySettings(result.settings);
-  }, [withToken]);
 
   const createFamilyQr = useCallback(() => withToken((token) => familyApi.createQr(token)), [withToken]);
   const revokeFamilyQr = useCallback(async (qrToken?: string) => { await withToken((token) => familyApi.revokeQr(token, qrToken)); }, [withToken]);
@@ -284,7 +270,6 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
     setAccessToken(null);
     setUser(null);
     setFamily(null);
-    setFamilySettings(null);
     setRestoreError(false);
     setFreshSignIn(false);
     setSessionNotice(null);
@@ -338,13 +323,13 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
   }, [accessToken, loadFamily, ready]);
 
   const value = useMemo(() => ({
-    user, accessToken, family, familySettings, pendingVerificationEmail, ready, restoreError, retryRestore, signIn, register, verifyOtp, resendOtp, signOut, sessionNotice, clearSessionNotice, loadFamily, freshSignIn, completeOnboarding,
+    user, accessToken, family, pendingVerificationEmail, ready, restoreError, retryRestore, signIn, register, verifyOtp, resendOtp, signOut, sessionNotice, clearSessionNotice, loadFamily, freshSignIn, completeOnboarding,
     createFamily, joinFamily, leaveFamily, removeMember, regenerateJoinCode,
-    transferOwnership, updateFamilySettings, createFamilyQr, revokeFamilyQr, verifyFamilyQr, joinFamilyByQr, updateProfile,
+    transferOwnership, createFamilyQr, revokeFamilyQr, verifyFamilyQr, joinFamilyByQr, updateProfile,
   }), [
-    user, accessToken, family, familySettings, pendingVerificationEmail, ready, restoreError, retryRestore, signIn, register, verifyOtp, resendOtp, signOut, sessionNotice, clearSessionNotice, loadFamily, freshSignIn, completeOnboarding,
+    user, accessToken, family, pendingVerificationEmail, ready, restoreError, retryRestore, signIn, register, verifyOtp, resendOtp, signOut, sessionNotice, clearSessionNotice, loadFamily, freshSignIn, completeOnboarding,
     createFamily, joinFamily, leaveFamily, removeMember, regenerateJoinCode,
-    transferOwnership, updateFamilySettings, createFamilyQr, revokeFamilyQr, verifyFamilyQr, joinFamilyByQr, updateProfile,
+    transferOwnership, createFamilyQr, revokeFamilyQr, verifyFamilyQr, joinFamilyByQr, updateProfile,
   ]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

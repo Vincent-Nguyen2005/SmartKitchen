@@ -5,6 +5,7 @@ import MemberAvatar from "./MemberAvatar";
 import { colors, typography } from "../../theme";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { familyRoleLabel, isFamilyOwner, leaveConfirm, ownerLeaveNotice } from "./familyActions";
+import { FAMILY_NOTES_TITLE } from "./familyHealthNotes";
 
 /** ADMIN only appears in older data and is shown and treated as a member (family roles are owner and member). */
 export type FamilyRole = "OWNER" | "ADMIN" | "MEMBER";
@@ -17,12 +18,13 @@ type Props = {
   error?: string;
   onCreateOrJoin?: () => void;
   onManageMembers?: () => void;
-  onManageSettings?: () => void;
+  /** "Lưu ý của cả nhà" text (familyNotesText); null / absent hides the card. */
+  healthNotes?: string | null;
   onLeave?: () => Promise<void>;
   onRegenerateJoinCode?: () => Promise<void>;
 };
 
-export default function FamilyOverviewScreen({ family, loading = false, error, onCreateOrJoin, onManageMembers, onManageSettings, onLeave, onRegenerateJoinCode }: Props): React.JSX.Element {
+export default function FamilyOverviewScreen({ family, loading = false, error, onCreateOrJoin, onManageMembers, healthNotes, onLeave, onRegenerateJoinCode }: Props): React.JSX.Element {
   const [leaving, setLeaving] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -115,9 +117,14 @@ export default function FamilyOverviewScreen({ family, loading = false, error, o
                 </View>
               ))}
             </View>
-            {canManage && !!onManageSettings && <Pressable onPress={onManageSettings} style={styles.settingsButton}>
-              <Text style={styles.actionLink}>Tùy chọn và cài đặt gia đình</Text>
-            </Pressable>}
+            {healthNotes ? (
+              // Read-only, from every member's health profile; never says who has what.
+              <View style={[styles.card, styles.notesCard]} accessible accessibilityLabel={`${FAMILY_NOTES_TITLE}: ${healthNotes}`}>
+                <Text style={styles.notesTitle}>{FAMILY_NOTES_TITLE}</Text>
+                <Text style={styles.notesText}>{healthNotes}</Text>
+                <Text style={styles.notesHint}>Từ hồ sơ sức khỏe của các thành viên; thực đơn đã tính đến những lưu ý này.</Text>
+              </View>
+            ) : null}
             <Pressable accessibilityRole="button" disabled={!onLeave || leaving} onPress={() => { void leave(); }} style={styles.leaveButton}>
               {leaving ? <ActivityIndicator color="#B42318" /> : <Text style={styles.leaveText}>Rời gia đình</Text>}
             </Pressable>
@@ -172,7 +179,10 @@ const styles = StyleSheet.create({
   ownerBadgeText: { color: "#8A5A00" },
   leaveButton: { alignItems: "center", borderColor: "#F2C6C3", borderRadius: 12, borderWidth: 1, marginTop: 22, minHeight: 48, justifyContent: "center" },
   leaveText: { color: "#B42318", fontSize: typography.bodySmall.fontSize, fontWeight: "700" },
-  settingsButton: { alignItems: "center", borderColor: "#C8DAD0", borderRadius: 12, borderWidth: 1, marginTop: 16, minHeight: 48, justifyContent: "center" },
+  notesCard: { gap: 6, marginTop: 16, padding: 16 },
+  notesTitle: { color: "#17211F", fontSize: typography.bodySmall.fontSize, fontWeight: "700" },
+  notesText: { color: "#17211F", fontSize: typography.body.fontSize, lineHeight: 22 },
+  notesHint: { color: "#7A8580", fontSize: typography.caption.fontSize, lineHeight: 18 },
   emptyCard: { alignItems: "center", backgroundColor: "#FFFFFF", borderColor: "#E3E9E4", borderRadius: 18, borderWidth: 1, marginTop: 22, padding: 24 },
   emptyTitle: { color: "#17211F", fontSize: typography.subheading.fontSize, fontWeight: "700", textAlign: "center" },
   emptyCopy: { color: "#68736F", fontSize: typography.bodySmall.fontSize, lineHeight: 21, marginTop: 9, textAlign: "center" },
