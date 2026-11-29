@@ -97,7 +97,13 @@ export const createRecipeSchema = recipeFields
   .refine((input) => input.ingredients !== undefined || input.ingredientDetails != null, "ingredients or ingredientDetails is required")
   .transform((input) => ({ ...withIngredientNames(input), ingredients: withIngredientNames(input).ingredients ?? [] }));
 
-export const updateRecipeSchema = recipeFields.partial().refine(
+// zod 4 keeps .default() inside .partial(): without these overrides an update that omits the tag lists would clear
+// them ([]). Same constraints, no default.
+export const updateRecipeSchema = recipeFields.extend({
+  mealTypes: z.array(z.string().trim().min(1).max(40)).max(20),
+  dietaryTags: z.array(z.string().trim().min(1).max(40)).max(30),
+  tags: z.array(z.string().trim().min(1).max(40)).max(30),
+}).partial().refine(
   (input) => Object.keys(input).length > 0,
   "At least one field must be provided",
 ).transform(withIngredientNames);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 GREEN='\033[0;32m'; RED='\033[0;31m'; NC='\033[0m'
-BASE_URL="${BASE_URL:-http://localhost:4000}"; NOTIFICATION_URL="${NOTIFICATION_URL:-http://localhost:4010}"; ADMIN_URL="${ADMIN_URL:-http://localhost:4011}"; API_KEY="${PARTNER_API_KEY:-replace-with-partner-key}"
+BASE_URL="${BASE_URL:-http://localhost:4000}"; NOTIFICATION_URL="${NOTIFICATION_URL:-svc://notification-service:4010}"; ADMIN_URL="${ADMIN_URL:-svc://admin-service:4011}"; API_KEY="${PARTNER_API_KEY:-replace-with-partner-key}"
 passed=0; failed=0; skipped=0; body_file=/tmp/smartkitchen-e2e-body; headers_file=/tmp/smartkitchen-e2e-headers
 
 # JWT_SECRET signs the dev tokens below: the environment wins, otherwise the root .env is read.
@@ -29,7 +29,26 @@ if [[ -z "$jwt_secret" ]]; then
 fi
 pass_case(){ printf "${GREEN}PASS${NC} %s\n" "$1"; passed=$((passed+1)); }
 fail_case(){ printf "${RED}FAIL${NC} %s (method=%s url=%s status=%s expected=%s body=%s)\n" "$1" "$2" "$3" "$4" "$5" "$(head -c 300 "$body_file" 2>/dev/null)"; failed=$((failed+1)); }
-call(){ local method="$1" url="$2"; shift 2; curl -sS -D "$headers_file" -o "$body_file" -w '%{http_code}' --max-time 10 -X "$method" "$@" "$url" 2>/tmp/smartkitchen-e2e-curl-error || true; }
+# svc://<service>:<port>/path: service ports are not published on the host (only the gateway, 127.0.0.1:4000), so
+# direct service calls (partner API keys, admin identity headers: both refused by the gateway on purpose) run
+# inside that container over the compose network with Node's fetch. Supports the curl options used below.
+svc_fetch='const h={};for(const l of (process.env.SVC_HEADERS||"").split("\n")){const i=l.indexOf(":");if(i>0)h[l.slice(0,i).trim()]=l.slice(i+1).trim();}const b=process.env.SVC_BODY;fetch(process.env.SVC_URL,{method:process.env.SVC_METHOD,headers:h,body:b?b:undefined}).then(async r=>process.stdout.write(r.status+"\n"+await r.text())).catch(e=>process.stdout.write("0\n"+e.message));'
+svc_call(){
+  local method="$1" url="$2"; shift 2
+  local rest="${url#svc://}"; local service="${rest%%:*}"; local target="http://127.0.0.1:${rest#*:}" headers="" body=""
+  while (($#)); do
+    case "$1" in
+      -H) headers+="$2"$'\n'; shift ;;
+      -d|--data|--data-raw) body="$2"; shift ;;
+      --data-binary) if [[ "$2" == "@-" ]]; then body="$(cat)"; else body="$2"; fi; shift ;;
+    esac
+    shift
+  done
+  local output; output=$(SVC_METHOD="$method" SVC_URL="$target" SVC_HEADERS="$headers" SVC_BODY="$body" docker compose -p smartkitchen exec -T -e SVC_METHOD -e SVC_URL -e SVC_HEADERS -e SVC_BODY "$service" node -e "$svc_fetch" 2>/tmp/smartkitchen-e2e-curl-error || printf '0\n')
+  printf '%s' "${output#*$'\n'}" > "$body_file"; : > "$headers_file"
+  printf '%s' "${output%%$'\n'*}"
+}
+call(){ local method="$1" url="$2"; shift 2; if [[ "$url" == svc://* ]]; then svc_call "$method" "$url" "$@"; return; fi; curl -sS -D "$headers_file" -o "$body_file" -w '%{http_code}' --max-time 10 -X "$method" "$@" "$url" 2>/tmp/smartkitchen-e2e-curl-error || true; }
 status_header(){ tr -d '\r' < "$headers_file" | awk -F': ' -v key="$1" 'tolower($1)==tolower(key){print $2}' | tail -n 1; }
 # Dev-only HS256 access token shaped like auth-service's (sub + role, 15 min), signed with $jwt_secret.
 b64url(){ openssl base64 -A | tr '+/' '-_' | tr -d '='; }

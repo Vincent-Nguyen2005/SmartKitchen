@@ -11,7 +11,7 @@ const prisma = new PrismaClient();
 export const aiEngine = new AiSuggestionEngine({ client: prisma });
 
 /** familyId is optional: the caller's family is resolved from the signed-in user (a different id is refused). */
-const familyQuery = z.object({ familyId: z.string().uuid().optional() });
+const familyQuery = z.object({ familyId: z.string().guid().optional() });
 
 /** The caller's family id (403 without a family or for another family's id). */
 async function callerFamily(userId: string, requestedFamilyId?: string): Promise<{ familyId: string; owner: Awaited<ReturnType<typeof resolveMenuOwner>> }> {

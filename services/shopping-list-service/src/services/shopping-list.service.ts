@@ -15,8 +15,8 @@ const shoppingUnitSchema = z.enum(SHOPPING_UNITS);
 const menuResponseSchema = z.object({
   success: z.literal(true),
   data: z.object({
-    menuId: z.string().uuid(),
-    familyId: z.string().uuid(),
+    menuId: z.string().guid(),
+    familyId: z.string().guid(),
     ingredients: z.array(z.object({
       name: z.string().trim().min(1).max(100),
       quantity: z.number().finite().positive(),
@@ -429,7 +429,7 @@ export class ShoppingListService {
         if (payload.success !== true || !Array.isArray(payload.data?.events) || payload.data.windowDays !== 90
           || typeof pagination?.hasMore !== "boolean"
           || (pagination.hasMore && typeof pagination.nextCursor !== "string")
-          || (pagination.hasMore && !z.string().uuid().safeParse(pagination.nextCursor).success)
+          || (pagination.hasMore && !z.string().guid().safeParse(pagination.nextCursor).success)
           || (!pagination.hasMore && pagination.nextCursor !== null)) {
           throw new AppError(502, "CONSUMPTION_CONTRACT_INVALID", "Inventory returned an invalid or incomplete consumption history response.");
         }

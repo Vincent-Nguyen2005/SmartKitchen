@@ -37,11 +37,11 @@ export const generateSchema = z.object({
   startDate: z.coerce.date(),
   endDate: z.coerce.date(),
   title: z.string().trim().min(1).max(120).optional(),
-  preferences: z.record(z.unknown()).optional(),
-  constraints: z.record(z.unknown()).optional(),
+  preferences: z.record(z.string(), z.unknown()).optional(),
+  constraints: z.record(z.string(), z.unknown()).optional(),
   recipes: z.array(z.unknown()).optional(),
   /** Family whose Kho the suggestions use (inventory-service checks membership with the caller's token). */
-  familyId: z.string().uuid().optional(),
+  familyId: z.string().guid().optional(),
 });
 
 export const createMenuSchema = z.object({
@@ -209,7 +209,7 @@ export async function khoHashController(request: Request, response: Response): P
   try {
     const userId = authenticatedUserId(request, response);
     if (!userId) return;
-    const { familyId } = z.object({ familyId: z.string().uuid() }).parse(request.query);
+    const { familyId } = z.object({ familyId: z.string().guid() }).parse(request.query);
     response.json({ khoHash: await currentKhoHash(familyId, request.header("authorization") ?? undefined) });
   } catch (error) {
     handleError(error, response);
@@ -337,7 +337,7 @@ export async function removeMenuItemController(request: Request, response: Respo
 
 export const generateDaysSchema = z.object({
   days: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(14),
-  familyId: z.string().uuid().optional(),
+  familyId: z.string().guid().optional(),
   /** "Tạo lại tuần": regenerate today's and later days even when they have a menu (family OWNER only). */
   replace: z.boolean().optional(),
 });

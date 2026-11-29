@@ -415,7 +415,7 @@ export async function handlePaymentCallback(request: Request, response: Response
 
 export async function handleMomoIpn(request: Request, response: Response): Promise<void> {
   try {
-    const body = z.record(z.union([z.string(), z.number()])).parse(request.body);
+    const body = z.record(z.string(), z.union([z.string(), z.number()])).parse(request.body);
     const parameters = Object.fromEntries(Object.entries(body).map(([key, value]) => [key, String(value)]));
     const result = await processMomoCallback(parameters);
     response.status(200).json({ resultCode: 0, message: "Success", paymentId: result.paymentId, status: result.status });

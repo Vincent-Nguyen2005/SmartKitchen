@@ -21,7 +21,7 @@ export const dailyMealSummarySchema = z.object({
 });
 
 export const recipeSchema = z.object({
-  id: z.string().uuid(),
+  id: z.string().guid(),
   name: z.string(),
   description: z.string().nullable(),
   imageUrl: z.string().nullable(),

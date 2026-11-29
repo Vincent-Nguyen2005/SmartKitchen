@@ -19,7 +19,7 @@ const inviteSchema = z.object({
 const joinSchema = z.object({ code: z.string().trim().min(6).max(200).optional(), token: z.string().trim().min(16).max(200).optional() })
   .refine(({ code, token }) => Boolean(code || token), { message: "Provide an invite code or invitation token" });
 const roleSchema = z.object({ role: z.nativeEnum(FamilyRole) });
-const transferOwnershipSchema = z.object({ memberId: z.string().uuid() });
+const transferOwnershipSchema = z.object({ memberId: z.string().guid() });
 const settingsUpdateSchema = z.object({
   defaultDietaryRestrictions: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
   currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).optional(),

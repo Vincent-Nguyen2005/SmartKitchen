@@ -9,7 +9,7 @@ const prisma = new PrismaClient();
 const router = Router();
 router.use(requireInternalKey);
 
-const bodySchema = z.object({ userIds: z.array(z.string().uuid()).min(1).max(20) });
+const bodySchema = z.object({ userIds: z.array(z.string().guid()).min(1).max(20) });
 
 /**
  * POST /internal/profiles { userIds } (max 20): targets and health tags per user, for family menus. Users without a

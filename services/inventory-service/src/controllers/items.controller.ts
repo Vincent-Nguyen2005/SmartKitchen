@@ -64,7 +64,7 @@ export class ItemsController {
 
   static async getById(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = z.string().uuid().parse(req.params.id);
+      const id = z.string().guid().parse(req.params.id);
       const { familyId } = itemScopeQuerySchema.parse(req.query);
       await requireFamilyMembership(req as InventoryAuthRequest, familyId);
       const item = await ItemsService.getById(id, familyId);
@@ -77,7 +77,7 @@ export class ItemsController {
   static async update(req: Request, res: Response, next: NextFunction) {
     try {
       const data = updateItemSchema.parse(req.body);
-      const id = z.string().uuid().parse(req.params.id);
+      const id = z.string().guid().parse(req.params.id);
       const { familyId } = itemScopeQuerySchema.parse(req.query);
       await requireFamilyMembership(req as InventoryAuthRequest, familyId);
       const userId = (req as InventoryAuthRequest).authUser.userId;
@@ -117,7 +117,7 @@ export class ItemsController {
   /** POST /items/:id/add?familyId: "Cộng thêm" chosen by the user; adds quantity to the existing row atomically. */
   static async addQuantity(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = z.string().uuid().parse(req.params.id);
+      const id = z.string().guid().parse(req.params.id);
       const { familyId } = itemScopeQuerySchema.parse(req.query);
       const input = addQuantitySchema.parse(req.body);
       const auth = req as InventoryAuthRequest;
@@ -131,7 +131,7 @@ export class ItemsController {
 
   static async delete(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = z.string().uuid().parse(req.params.id);
+      const id = z.string().guid().parse(req.params.id);
       const { familyId } = itemScopeQuerySchema.parse(req.query);
       await requireFamilyMembership(req as InventoryAuthRequest, familyId);
       await ItemsService.softDelete(id, familyId);
@@ -143,7 +143,7 @@ export class ItemsController {
 
   static async consume(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = z.string().uuid().parse(req.params.id);
+      const id = z.string().guid().parse(req.params.id);
       const { familyId } = itemScopeQuerySchema.parse(req.query);
       const { quantity } = consumeItemSchema.parse(req.body);
       const auth = req as InventoryAuthRequest;

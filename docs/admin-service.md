@@ -1,6 +1,6 @@
 # Admin service
 
-`services/admin-service`, port 4011, database `admin_db` (local port 5411). Owner: Huy.
+`services/admin-service`, port 4011 (compose network only, reached through the gateway), database `admin_db` (no host port: `docker compose -p smartkitchen exec admin-db psql -U postgres -d admin_db`). Owner: Huy.
 
 Last verified: 2026-11-06, branch `fix/sprint-4-followups-v2` (on top of main `ac3f750`).
 
@@ -86,7 +86,7 @@ stateDiagram-v2
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | 4011 | Listen port |
-| `DATABASE_URL` | local 5411 | Postgres connection string |
+| `DATABASE_URL` | `postgresql://postgres:${POSTGRES_PASSWORD}@admin-db:5432/admin_db` (compose) | Postgres connection string |
 | `ENABLE_JOBS` | true | Health poller + retention; enable on **one** instance only |
 | `HEALTH_POLL_INTERVAL_SECONDS` | 60 | Poll interval |
 | `HEALTH_CHECK_TIMEOUT_MS` | 2000 | Per-probe timeout |

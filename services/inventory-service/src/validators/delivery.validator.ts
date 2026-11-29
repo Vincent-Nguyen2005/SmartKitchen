@@ -8,7 +8,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
 
 const line = z.object({
   /** The shopping-list cart line id (the purchase id once delivered). */
-  externalPurchaseId: z.string().uuid(),
+  externalPurchaseId: z.string().guid(),
   name: z.string().trim().min(1).max(100),
   quantity: z.number().finite().positive().max(1_000_000),
   unit: z.enum(UNITS),
@@ -19,20 +19,20 @@ const line = z.object({
 
 /** POST /internal/deliveries/pending: Kho rows "Đang giao" for a new order. */
 export const deliveryLinesSchema = z.object({
-  orderId: z.string().uuid(),
-  familyId: z.string().uuid(),
-  createdByUserId: z.string().uuid(),
+  orderId: z.string().guid(),
+  familyId: z.string().guid(),
+  createdByUserId: z.string().guid(),
   lines: z.array(line).min(1).max(200),
 });
 export type DeliveryLinesInput = z.infer<typeof deliveryLinesSchema>;
 
 /** POST /internal/deliveries/:orderId/deliver: lines with expiry = delivery day + shelf life (computed by the caller). */
 export const deliverSchema = z.object({
-  familyId: z.string().uuid(),
-  createdByUserId: z.string().uuid(),
+  familyId: z.string().guid(),
+  createdByUserId: z.string().guid(),
   lines: z.array(line.extend({ expiryDate: day.optional() })).min(1).max(200),
 });
 export type DeliverInput = z.infer<typeof deliverSchema>;
 
-export const cancelDeliverySchema = z.object({ familyId: z.string().uuid() });
-export const orderIdParamSchema = z.object({ orderId: z.string().uuid() });
+export const cancelDeliverySchema = z.object({ familyId: z.string().guid() });
+export const orderIdParamSchema = z.object({ orderId: z.string().guid() });

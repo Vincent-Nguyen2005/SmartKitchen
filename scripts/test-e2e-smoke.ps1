@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Continue'
 $BaseUrl = if ($env:BASE_URL) { $env:BASE_URL } else { 'http://localhost:4000' }
-$NotificationUrl = if ($env:NOTIFICATION_URL) { $env:NOTIFICATION_URL } else { 'http://localhost:4010' }
-$AdminUrl = if ($env:ADMIN_URL) { $env:ADMIN_URL } else { 'http://localhost:4011' }
+$NotificationUrl = if ($env:NOTIFICATION_URL) { $env:NOTIFICATION_URL } else { 'svc://notification-service:4010' }
+$AdminUrl = if ($env:ADMIN_URL) { $env:ADMIN_URL } else { 'svc://admin-service:4011' }
 $ApiKey = if ($env:PARTNER_API_KEY) { $env:PARTNER_API_KEY } else { 'replace-with-partner-key' }
 $passed = 0; $failed = 0; $skipped = 0
 
@@ -27,8 +27,28 @@ if (-not $JwtSecret) {
     exit 1
 }
 
+# svc://<service>:<port>/path: service ports are not published on the host (only the gateway, 127.0.0.1:4000), so
+# direct service calls (partner API keys, admin identity headers: both refused by the gateway on purpose) run inside
+# that container over the compose network with Node's fetch.
+# No double quotes inside: Windows PowerShell 5.1 drops them when passing arguments to native programs.
+$SvcFetch = 'const h={};for(const l of (process.env.SVC_HEADERS||'''').split(''\n'')){const i=l.indexOf('':'');if(i>0)h[l.slice(0,i).trim()]=l.slice(i+1).trim();}const b=process.env.SVC_BODY;fetch(process.env.SVC_URL,{method:process.env.SVC_METHOD,headers:h,body:b?b:undefined}).then(async r=>process.stdout.write(r.status+''\n''+await r.text())).catch(e=>process.stdout.write(''0\n''+e.message));'
+function Invoke-ServiceApi {
+    param([string]$Method, [string]$Url, [hashtable]$Headers = $null, [string]$Body = $null)
+    $rest = $Url.Substring(6); $service = $rest.Split(':')[0]; $target = "http://127.0.0.1:" + $rest.Substring($service.Length + 1)
+    $headerText = ''
+    if ($null -ne $Headers) { foreach ($key in $Headers.Keys) { $headerText += "${key}: $($Headers[$key])`n" } }
+    if ($null -ne $Body -and $Body -ne '') { $headerText += "content-type: application/json`n" }
+    $env:SVC_METHOD = $Method; $env:SVC_URL = $target; $env:SVC_HEADERS = $headerText; $env:SVC_BODY = $Body
+    try { $output = (docker compose -p smartkitchen exec -T -e SVC_METHOD -e SVC_URL -e SVC_HEADERS -e SVC_BODY $service node -e $SvcFetch 2>$null) -join "`n" }
+    finally { Remove-Item Env:SVC_METHOD, Env:SVC_URL, Env:SVC_HEADERS, Env:SVC_BODY -ErrorAction SilentlyContinue }
+    $newline = $output.IndexOf("`n")
+    $status = if ($newline -ge 0) { [int]$output.Substring(0, $newline) } else { 0 }
+    $text = if ($newline -ge 0) { $output.Substring($newline + 1) } else { $output }
+    return [pscustomobject]@{ Method = $Method; Url = $Url; Status = $status; Body = $text; Headers = @{}; Error = $null }
+}
 function Invoke-Api {
     param([string]$Method, [string]$Url, [hashtable]$Headers = $null, [string]$Body = $null)
+    if ($Url.StartsWith('svc://')) { return Invoke-ServiceApi $Method $Url $Headers $Body }
     try {
         if ($Method -eq 'GET') {
             if ($null -ne $Headers -and $Headers.Count -gt 0) { $response = Invoke-WebRequest -Uri $Url -Headers $Headers -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop }

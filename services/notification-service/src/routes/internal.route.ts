@@ -11,7 +11,7 @@ const internalNotificationSchema = z.object({
   type: z.enum(["SYSTEM", "EXPIRY_ALERT", "SHOPPING_REMINDER"]).default("SYSTEM"),
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().min(1).max(2000),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   /** Optional idempotency key (e.g. "order:<id>"): a second call with the same key adds no row. */
   dedupeKey: z.string().trim().min(1).max(200).optional(),
   /**

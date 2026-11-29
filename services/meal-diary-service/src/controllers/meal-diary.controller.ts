@@ -15,7 +15,7 @@ const router = Router();
 
 function getUserId(request: Request, response: Response): string | undefined {
   const userId = request.header("X-User-Id");
-  if (!userId || !z.string().uuid().safeParse(userId).success) {
+  if (!userId || !z.string().guid().safeParse(userId).success) {
     response.status(401).json({ error: "A valid authenticated user is required." });
     return undefined;
   }
@@ -85,7 +85,7 @@ router.get("/daily-summary", async (request, response) => {
 router.delete("/meals/:id", async (request, response) => {
   const userId = getUserId(request, response);
   if (!userId) return;
-  const id = z.string().uuid().safeParse(request.params.id);
+  const id = z.string().guid().safeParse(request.params.id);
   if (!id.success) {
     response.status(400).json({ error: "A valid meal diary ID is required." });
     return;
