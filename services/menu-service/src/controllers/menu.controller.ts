@@ -10,6 +10,7 @@ import type { AiDish } from "../services/ai/gemini";
 import { aiEngine } from "./ai.controller";
 import { resolveMenuOwner } from "../services/menu-owner";
 import { loadFamilyContext } from "../services/family-context";
+import { createFamilyNotesHandler } from "../services/family-notes";
 import { forFamily } from "../services/ai/family-ai";
 import type { FamilyHealth } from "../services/family-health";
 import {
@@ -76,6 +77,17 @@ function authenticatedUserId(request: Request, response: Response): string | und
   if (!userId) response.status(401).json({ error: "Authentication required" });
   return userId || undefined;
 }
+
+/**
+ * GET /family-notes: "Lưu ý của cả nhà" on the Gia đình page, the distinct allergies and conditions of the caller's
+ * family (services/family-notes.ts; no per-member data).
+ */
+export const familyNotesController = createFamilyNotesHandler({
+  userId: (request) => request.header("x-user-id")?.trim() || null,
+  resolveOwner: (userId) => resolveMenuOwner(userId),
+  loadContext: (owner) => loadFamilyContext(owner),
+  onError: (error, response) => handleError(error, response),
+});
 
 /** Signed-in user (gateway x-user-id) and their menu owner; answers 401 / 403 / 503 itself and returns undefined. */
 async function requestOwner(request: Request, response: Response, requestedFamilyId?: string): Promise<MenuOwner | undefined> {
