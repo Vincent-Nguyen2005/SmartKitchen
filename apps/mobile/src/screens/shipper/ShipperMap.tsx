@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Banknote, Crosshair, MapPin, MapPinOff, Navigation, Phone, Route as RouteIcon, X } from "lucide-react-native";
 import { AppIcon, colors, IconButton, radius, spacing, textStyles, touchTarget } from "../../theme";
@@ -8,7 +8,7 @@ import LocationOffBanner from "../../components/LocationOffBanner";
 import { askToEnableLocation, positionOnce } from "../../services/location";
 import { LOCATION_DENIED_TEXT } from "../../services/locationState";
 import {
-  ACCEPT_BLOCKED_TEXT, activePin, directionsUrls, focusPlan, focusRouteText, isPinMessage, loadRoute, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, shortAddress, telUrl,
+  ACCEPT_BLOCKED_TEXT, activePin, focusPlan, focusRouteText, isPinMessage, loadRoute, PIN_COLORS, pinCard, pinIndexFrom, pinsMapHtml, shortAddress, telUrl,
   UNLOCATED_ACTIVE_TEXT, type FocusPlan, type MapFocus, type MapPin as Pin, type Point, type Route, type UnlocatedOrder,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -35,8 +35,7 @@ type Props = {
  * (tiles through the gateway proxy) with my active delivery (larger pin in the theme colour, tap → the order), nearby
  * waiting orders (grey, tap → card) and my position (blue dot, only when location is on).
  * Opened on an order (`focus`): its pin is ringed and fitted with me; my active delivery gets the route with distance
- * and ETA, a waiting order its card ("Nhận đơn") and the route distance; "Mở bằng ứng dụng bản đồ" opens the device's
- * map app, only when tapped. Without focus it fits me and my active delivery and draws the route between us (OSRM,
+ * and ETA, a waiting order its card ("Nhận đơn") and the route distance. No external map app is ever opened. Without focus it fits me and my active delivery and draws the route between us (OSRM,
  * straight-line fallback) with distance and ETA. An active delivery without a position is a notice with the address and "Gọi". Location follows the calm rules (services/location.ts):
  * device location off → our banner, never a system dialog by itself; one position on open and on "Vị trí của tôi";
  * no tracking. The position is only sent for distances and never stored; admins never see it.
@@ -80,15 +79,6 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
       setBusy(false);
     }
   }, [api, focus]);
-
-  /** "Mở bằng ứng dụng bản đồ" (focused order): the device's map app, only when tapped. */
-  const openExternal = async () => {
-    if (!focus) return;
-    for (const url of directionsUrls(focus, Platform.OS)) {
-      try { await Linking.openURL(url); return; } catch { /* next */ }
-    }
-    setNotice("Không mở được ứng dụng bản đồ.");
-  };
 
   const accept = async (pin: Pin) => {
     setAccepting(true);
@@ -185,11 +175,6 @@ export default function ShipperMap({ visible, accessToken, onClose, onOpenOrder,
             {busy ? <ActivityIndicator color={colors.primary} /> : <AppIcon icon={Crosshair} size="sm" color={colors.primary} />}
             <Text style={local.secondaryText}>Vị trí của tôi</Text>
           </Pressable>
-          {focus ? (
-            <Pressable accessibilityRole="link" onPress={() => void openExternal()} style={local.link}>
-              <Text style={local.linkText}>Mở bằng ứng dụng bản đồ</Text>
-            </Pressable>
-          ) : null}
         </View>
       </SafeAreaView>
     </Modal>
@@ -234,7 +219,5 @@ const local = StyleSheet.create({
   route: { ...textStyles.label, color: colors.primary },
   notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, padding: spacing.md },
   error: { ...textStyles.bodySmall, color: colors.danger, textAlign: "center" },
-  link: { alignItems: "center", alignSelf: "center", justifyContent: "center", minHeight: touchTarget, paddingHorizontal: spacing.md },
-  linkText: { ...textStyles.caption, color: colors.muted, textDecorationLine: "underline" },
   disabled: { opacity: 0.5 },
 });

@@ -1,18 +1,19 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Archive, Banknote, Camera, CircleUserRound, Clock3, History, Inbox, Map as MapIcon, MapPin, Navigation, PackageCheck, Phone, RefreshCw, Truck, Wallet } from "lucide-react-native";
+import { Archive, Banknote, Camera, CircleUserRound, Clock3, History, Inbox, Map as MapIcon, MapPin, Navigation, PackageCheck, RefreshCw, Truck, Wallet } from "lucide-react-native";
 import { AppIcon, colors, radius, spacing, textStyles, touchTarget, type LucideIcon } from "../../theme";
 import { topTabStyles, TopTabButton } from "../../components/TopTab";
 import { CaptureBar, type CaptureBarAction } from "../../components/CaptureBar";
 import { useSession } from "../../services/session";
 import ShipperOrderDetail from "./ShipperOrderDetail";
+import ContactButtons from "./ContactButtons";
 import ShipperMap from "./ShipperMap";
 import ShipperCash from "./ShipperCash";
 import ShipperProfileSheet from "./ShipperProfileSheet";
 import DeliveryPhotoSheet from "./DeliveryPhotoSheet";
 import {
-  ACCEPT_BLOCKED_TEXT, acceptBlocked, barMapFocus, codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, telUrl, topTabPress,
+  ACCEPT_BLOCKED_TEXT, acceptBlocked, barMapFocus, codText, distanceText, itemCountText, NO_SHIPPING_ORDER_TEXT, PHOTO_SAVED_TEXT, photoTarget, placedText, SHIPPER_BAR, SHIPPER_TOP_TABS, shortAddress, topTabPress,
   type MapFocus, type ShipperBarKey, type ShipperOrder, type ShipperScope, type ShipperTopTab,
 } from "./shipper";
 import { shipperApi, shipperErrorText } from "./shipperApi";
@@ -132,7 +133,7 @@ export default function ShipperHome({ onSignOut }: Props): React.JSX.Element {
         ref={listRef}
         data={orders ?? []}
         keyExtractor={(order) => order.id}
-        renderItem={({ item }) => <OrderCard order={item} scope={scope} onOpen={open} acceptBlocked={blocked} />}
+        renderItem={({ item }) => <OrderCard order={item} scope={scope} onOpen={open} acceptBlocked={blocked} onContactFailed={setNotice} />}
         contentContainerStyle={local.content}
         ItemSeparatorComponent={Gap}
         ListHeaderComponent={error && orders ? <Text style={local.inlineError} accessibilityRole="alert">{error}</Text> : notice ? <Text style={local.notice} accessibilityRole="alert">{notice}</Text> : undefined}
@@ -187,7 +188,7 @@ const SCOPE_EMPTY: Record<ShipperScope, { icon: LucideIcon; text: string }> = {
   history: { icon: Archive, text: "Chưa có đơn trong 30 ngày qua" },
 };
 
-const OrderCard = memo(function OrderCard({ order, scope, onOpen, acceptBlocked: blocked }: { order: ShipperOrder; scope: ShipperScope; onOpen: (order: ShipperOrder) => void; acceptBlocked: boolean }): React.JSX.Element {
+const OrderCard = memo(function OrderCard({ order, scope, onOpen, acceptBlocked: blocked, onContactFailed }: { order: ShipperOrder; scope: ShipperScope; onOpen: (order: ShipperOrder) => void; acceptBlocked: boolean; onContactFailed?: (message: string) => void }): React.JSX.Element {
   const distance = distanceText(order.distanceKm);
   const finished = order.status === "DELIVERED" || order.status === "FAILED";
   return (
@@ -216,14 +217,8 @@ const OrderCard = memo(function OrderCard({ order, scope, onOpen, acceptBlocked:
         )}
       </View>
       {order.status === "PENDING" && blocked ? <Text style={local.blockedLine}>{ACCEPT_BLOCKED_TEXT}</Text> : null}
-      {order.status === "SHIPPING" && order.receiverPhone ? (
-        // One tap: a normal phone call (tel:), no in-app calling.
-        <Pressable accessibilityRole="button" accessibilityLabel={`Gọi ${order.receiverName ?? "người nhận"}`} onPress={() => void Linking.openURL(telUrl(order.receiverPhone as string))}
-          style={({ pressed }) => [local.cardCall, pressed && local.pressed]}>
-          <AppIcon icon={Phone} size="sm" color={colors.primaryText} />
-          <Text style={local.cardCallText}>Gọi {order.receiverName ?? "người nhận"}</Text>
-        </Pressable>
-      ) : null}
+      {/* Same "Gọi" / "Nhắn tin" as the order detail; pressing them never opens the detail. */}
+      {order.status === "SHIPPING" ? <ContactButtons order={order} compact onFailed={onContactFailed} /> : null}
     </Pressable>
   );
 });
@@ -286,8 +281,6 @@ const local = StyleSheet.create({
   chipSuccess: { backgroundColor: colors.successSoft },
   chipDanger: { backgroundColor: colors.dangerSoft },
   chipText: { ...textStyles.caption, fontWeight: "700" },
-  cardCall: { alignItems: "center", alignSelf: "flex-start", backgroundColor: colors.success, borderRadius: radius.pill, flexDirection: "row", gap: spacing.xs, marginTop: spacing.md, minHeight: touchTarget, paddingHorizontal: spacing.lg },
-  cardCallText: { ...textStyles.labelSmall, color: colors.primaryText },
   blockedLine: { ...textStyles.caption, color: colors.muted, marginTop: spacing.sm },
   notice: { ...textStyles.bodySmall, backgroundColor: colors.primarySoft, borderRadius: radius.sm, color: colors.primary, marginBottom: spacing.md, padding: spacing.md },
   inlineError: { ...textStyles.bodySmall, backgroundColor: colors.dangerSoft, borderRadius: radius.sm, color: colors.danger, marginBottom: spacing.md, padding: spacing.md },

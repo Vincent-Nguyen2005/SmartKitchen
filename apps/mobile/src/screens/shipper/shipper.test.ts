@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { codText, deliverConfirmTitle, directionsUrls, distanceText, failReasonText, lineQuantity, loadRoute, mapViewHtml, osrmUrl, parseOsrm, placedText, routeSummary, SHIPPER_TABS, shortAddress, straightRoute, telUrl, pinsMapHtml } from "./shipper";
+import { codText, deliverConfirmTitle, distanceText, failReasonText, lineQuantity, loadRoute, mapViewHtml, osrmUrl, parseOsrm, placedText, routeSummary, SHIPPER_TABS, shortAddress, straightRoute, telUrl, pinsMapHtml } from "./shipper";
 
 test("tabs and money texts", () => {
   assert.deepEqual(SHIPPER_TABS.map((tab) => tab.label), ["Đơn chờ", "Đang giao", "Lịch sử"]);
@@ -28,12 +28,8 @@ test("distance, address, time", () => {
   assert.equal(lineQuantity({ quantity: 1.5, unit: "KILOGRAM", unitLabel: null }), "1,5 kg");
 });
 
-test("call and directions links", () => {
+test("call link; the small map page", () => {
   assert.equal(telUrl("090 123 4567"), "tel:0901234567");
-  const order = { latitude: 10.77, longitude: 106.7, deliveryAddress: "12 Lê Lợi" };
-  assert.deepEqual(directionsUrls(order, "android"), ["geo:10.77,106.7?q=10.77,106.7", "https://www.google.com/maps/dir/?api=1&destination=10.77,106.7"]);
-  assert.equal(directionsUrls(order, "ios")[0], "maps://?daddr=10.77,106.7");
-  assert.deepEqual(directionsUrls({ latitude: null, longitude: null, deliveryAddress: "12 Lê Lợi" }, "android"), ["https://www.google.com/maps/search/?api=1&query=12%20L%C3%AA%20L%E1%BB%A3i"]);
   assert.match(mapViewHtml(10.77, 106.7), /setView\(\[10\.770000, 106\.700000\], 16\)/);
 });
 
