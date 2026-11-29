@@ -6,6 +6,7 @@ import CreateOrJoinFamilyScreen from "./CreateOrJoinFamilyScreen";
 import FamilyOverviewScreen from "./FamilyOverviewScreen";
 import ManageMembersScreen from "./ManageMembersScreen";
 import FamilySettingsScreen from "./FamilySettingsScreen";
+import { isFamilyOwner } from "./familyActions";
 
 type View = "overview" | "setup" | "members" | "settings";
 
@@ -68,6 +69,7 @@ export default function FamilyScreenFlow(): React.JSX.Element {
       settings={session.familySettings}
       onBack={() => setView("overview")}
       onSave={session.updateFamilySettings}
+      canEdit={isFamilyOwner(session.family.currentUserRole)}
     />;
   }
 
