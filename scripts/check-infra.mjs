@@ -204,6 +204,55 @@ console.log("\n# docker-compose healthchecks and gateway startup");
   check(!/^ {4}depends_on:/m.test(gatewayBlock), "gateway has no depends_on, so it starts whatever the state of the backend");
 }
 
+// ---------- 6b. Azure VM: docker-compose.azure.yml override, Caddy, .env.production.example (docs/deploy/azure.md) ----------
+console.log("\n# Azure VM override (docker-compose.azure.yml) and .env.production.example");
+{
+  const azureText = read("docker-compose.azure.yml");
+  const azure = parseCompose(azureText);
+  const publishing = Object.entries(azure).filter(([, service]) => service.ports.length > 0).map(([name]) => name);
+  check(publishing.length === 1 && publishing[0] === "caddy", `docker-compose.azure.yml: only caddy publishes host ports${publishing.length ? ` (found: ${publishing.join(", ")})` : ""}`);
+  const caddyPorts = (azure.caddy?.ports ?? []).map((port) => `${port.host}:${port.container}`).sort();
+  check(caddyPorts.join(",") === "443:443,80:80", `caddy publishes exactly 80 and 443 (found: ${caddyPorts.join(", ") || "none"})`);
+  check(/^ {2}gateway:\n(?: {4}.*\n|\s*#.*\n)*? {4}ports: !override \[\]/m.test(azureText), "gateway: ports !override [] (no host port; only Caddy reaches it)");
+  check(azure.gateway?.env.TRUST_PROXY === "true", "gateway TRUST_PROXY=true behind Caddy (rate limits per client)");
+  // Services only (parseCompose also reads the top-level volume names as entries).
+  const composeServices = [...read("docker-compose.yml").split(/^volumes:\s*$/m)[0].matchAll(/^ {2}([a-z0-9-]+):\s*$/gm)].map((match) => match[1]);
+  const notRestarting = composeServices.filter((name) => !new RegExp(`^ {2}${name}:\\n {4}restart: unless-stopped$`, "m").test(azureText));
+  check(notRestarting.length === 0, `every docker-compose.yml service restarts (unless-stopped)${notRestarting.length ? ` (missing: ${notRestarting.join(", ")})` : ""}`);
+  check(/^ {2}caddy:\n(?: {4}.*\n| {6}.*\n)*? {4}restart: unless-stopped/m.test(azureText), "caddy restarts (unless-stopped)");
+  const topVolumes = (azureText.split(/^volumes:\s*$/m)[1] ?? "").split("\n").map((line) => line.match(/^ {2}([a-z0-9_-]+):/)?.[1]).filter(Boolean);
+  for (const volume of ["caddy_data", "caddy_config"]) {
+    check(topVolumes.includes(volume), `volume ${volume} declared`);
+    check(new RegExp(`- ${volume}:/(data|config)\\b`).test(azureText), `caddy mounts ${volume}`);
+  }
+  check(/\.\/deploy\/caddy\/Caddyfile:\/etc\/caddy\/Caddyfile:ro/.test(azureText) && existsSync(join(root, "deploy/caddy/Caddyfile")), "caddy mounts deploy/caddy/Caddyfile (read-only), which exists");
+  const caddyfile = read("deploy/caddy/Caddyfile");
+  check(/\{\$PUBLIC_HOST\}\s*\{/.test(caddyfile) && /reverse_proxy gateway:4000/.test(caddyfile), "Caddyfile: https://{$PUBLIC_HOST} -> gateway:4000");
+  check(/max_size\s+\d+MB/.test(caddyfile), "Caddyfile: request body limit set (photo uploads)");
+  check(!/(PASSWORD|SECRET|_KEY|TOKEN)\s*:\s*["']?[^"'$\s{]/.test(azureText), "docker-compose.azure.yml contains no secret values");
+
+  const envText = read(".env.production.example");
+  check(read(".gitignore").split("\n").includes("!.env.production.example"), ".env.production.example is tracked (.gitignore exception)");
+  const pairs = envText.split("\n").map((line) => line.match(/^([A-Z0-9_]+)=(.*)$/)).filter(Boolean).map(([, key, value]) => ({ key, value: value.trim() }));
+  const secretKeys = pairs.filter(({ key, value }) => /(PASS|SECRET|TOKEN|_KEY$|PASSWORD)/.test(key) && value !== "");
+  check(secretKeys.length === 0, `.env.production.example: secret keys are empty${secretKeys.length ? ` (not: ${secretKeys.map((pair) => pair.key).join(", ")})` : ""}`);
+  const looksSecret = pairs.filter(({ value }) => /^[A-Za-z0-9+/_=-]{24,}$/.test(value));
+  check(looksSecret.length === 0, `.env.production.example: no value looks like a generated secret${looksSecret.length ? ` (${looksSecret.map((pair) => pair.key).join(", ")})` : ""}`);
+  const required = ["PUBLIC_HOST", "PAYMENT_PUBLIC_BASE_URL", "CORS_ORIGINS", "NOTIFICATION_ENABLE_JOBS", "AUTH_ENABLE_JOBS", "PUSH_PROVIDER", "MAP_TILE_CONTACT"];
+  const missingKeys = required.filter((key) => !pairs.some((pair) => pair.key === key));
+  check(missingKeys.length === 0, `.env.production.example lists the production keys${missingKeys.length ? ` (missing: ${missingKeys.join(", ")})` : ""}`);
+
+  const deployScripts = existsSync(join(root, "scripts/deploy")) ? readdirSync(join(root, "scripts/deploy")) : [];
+  for (const name of deployScripts.filter((file) => file.endsWith(".sh"))) {
+    const text = read(`scripts/deploy/${name}`);
+    check(text.startsWith("#!/usr/bin/env bash\n") && /^set -euo pipefail$/m.test(text), `scripts/deploy/${name}: bash with set -euo pipefail`);
+    check(!/compose[^\n]*\bdown\b[^\n]*-v\b/.test(text), `scripts/deploy/${name}: never "down -v"`);
+  }
+  for (const name of deployScripts.filter((file) => file.endsWith(".ps1"))) {
+    check(readFileSync(join(root, "scripts/deploy", name)).every((byte) => byte < 128), `scripts/deploy/${name}: ASCII only (PowerShell 5.1 reads non-ASCII without BOM wrongly)`);
+  }
+}
+
 // ---------- 7. UTF-8 without BOM ----------
 console.log("\n# UTF-8 without BOM (json, yml, yaml, ts, tsx, prisma, sh, mjs; .ps1 may keep a BOM)");
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git", ".turbo", "coverage", ".expo"]);
