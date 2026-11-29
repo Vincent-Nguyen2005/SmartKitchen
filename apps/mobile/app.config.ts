@@ -5,7 +5,7 @@ import type { ExpoConfig } from "expo/config";
 
 // EAS project id (not a secret), filled once after `eas init`. Keep EXPO_PUBLIC_EAS_PROJECT_ID in eas.json equal to it:
 // the app reads that variable to request its Expo push token (registerDeviceToken.ts).
-const EAS_PROJECT_ID = "";
+const EAS_PROJECT_ID = "dc719180-4987-456e-92bd-fe54e86d235b";
 
 // Firebase config for push on Android (FCM). Never committed: on EAS it is the file environment variable
 // GOOGLE_SERVICES_JSON (a path to the uploaded file); locally an untracked ./google-services.json is used if present.
@@ -16,6 +16,8 @@ const googleServicesFile = process.env.GOOGLE_SERVICES_JSON
 const config: ExpoConfig = {
   name: "SmartKitchen",
   slug: "smartkitchen",
+  // Expo account that owns the EAS project @nguyenvanhuy/smartkitchen.
+  owner: "nguyenvanhuy",
   version: "1.0.0",
   orientation: "portrait",
   userInterfaceStyle: "automatic",

@@ -6,17 +6,21 @@
   "build": {
     "base": {
       "corepack": true,
-      "android": { "image": "latest" }
+      "android": {
+        "image": "latest"
+      }
     },
     "preview": {
       "extends": "base",
       "distribution": "internal",
       "environment": "preview",
       "autoIncrement": true,
-      "android": { "buildType": "apk" },
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://smartkitchen-demo.eastasia.cloudapp.azure.com",
-        "EXPO_PUBLIC_EAS_PROJECT_ID": ""
+        "EXPO_PUBLIC_EAS_PROJECT_ID": "dc719180-4987-456e-92bd-fe54e86d235b"
       }
     },
     "production": {
@@ -24,10 +28,12 @@
       "distribution": "store",
       "environment": "production",
       "autoIncrement": true,
-      "android": { "buildType": "app-bundle" },
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://smartkitchen-demo.eastasia.cloudapp.azure.com",
-        "EXPO_PUBLIC_EAS_PROJECT_ID": ""
+        "EXPO_PUBLIC_EAS_PROJECT_ID": "dc719180-4987-456e-92bd-fe54e86d235b"
       }
     }
   },

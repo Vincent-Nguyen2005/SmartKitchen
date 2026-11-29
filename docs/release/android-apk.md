@@ -35,19 +35,27 @@ npx eas-cli@latest whoami
 
 ## b. Tạo hoặc liên kết project EAS
 
+**Đã làm (30/11/2026):** project `@nguyenvanhuy/smartkitchen`, ID `dc719180-4987-456e-92bd-fe54e86d235b`. ID đã được điền vào 3 chỗ:
+1. `app.config.ts`: `const EAS_PROJECT_ID` (thành `extra.eas.projectId`) và `owner: "nguyenvanhuy"`;
+2. `eas.json` › `build.preview.env.EXPO_PUBLIC_EAS_PROJECT_ID`;
+3. `eas.json` › `build.production.env.EXPO_PUBLIC_EAS_PROJECT_ID`.
+
+App dùng biến `EXPO_PUBLIC_EAS_PROJECT_ID` để xin Expo push token. ID không phải bí mật.
+
+Làm lại từ đầu (project mới hoặc tài khoản khác):
+
 ```powershell
-npx eas-cli@latest init
+npx eas-cli@latest init --account <tài khoản> --non-interactive
 ```
 
-- Vì `app.config.ts` là cấu hình động, `eas init` **không tự ghi** được projectId. Lệnh sẽ in ra một ID dạng `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` và bảo thêm `extra.eas.projectId`.
-- Điền **cùng ID đó** vào 3 chỗ (hoặc gửi ID cho Claude điền; ID không phải bí mật):
-  1. `app.config.ts`: `const EAS_PROJECT_ID = "<ID>";`
-  2. `eas.json` › `build.preview.env.EXPO_PUBLIC_EAS_PROJECT_ID`;
-  3. `eas.json` › `build.production.env.EXPO_PUBLIC_EAS_PROJECT_ID`.
-  App dùng biến `EXPO_PUBLIC_EAS_PROJECT_ID` để xin Expo push token; nếu để trống, app vẫn chạy nhưng không đăng ký push.
-- **Kiểm tra:** `npx eas-cli@latest project:info` in ra `fullName` và đúng ID. `npx expo config --type public` có `extra.eas.projectId`.
+- Vì `app.config.ts` là cấu hình động, `eas init` **không tự ghi** được projectId. Lệnh in ra ID rồi kết thúc bằng `project:init command failed`; như vậy là bình thường. Điền ID đó vào 3 chỗ ở trên và sửa `owner`.
+- **Kiểm tra:**
+  - `npx eas-cli@latest project:info` in ra `fullName @nguyenvanhuy/smartkitchen` và đúng ID;
+  - `npx expo config --type public` có `extra.eas.projectId`;
+  - `npx eas-cli@latest config --platform android --profile preview --non-interactive` không báo lỗi.
 - **Nếu lỗi:**
-  - Project đã tồn tại trên expo.dev: dùng `npx eas-cli@latest init --id <ID>`.
+  - `eas.json is not valid`: đọc dòng chi tiết bên dưới. Ví dụ: một biến trong `env` **không được để chuỗi rỗng**; xóa khóa đó thay vì để `""`.
+  - Project đã tồn tại trên expo.dev: dùng `npx eas-cli@latest init --id <ID> --non-interactive`.
   - Slug khác: slug trong `app.config.ts` là `smartkitchen`, project trên expo.dev phải cùng slug.
 
 ## c. Firebase (cần cho push trên APK)
