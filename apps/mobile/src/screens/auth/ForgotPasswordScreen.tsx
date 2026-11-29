@@ -5,13 +5,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { authApi } from "../../services/api";
 import { AppIcon, colors, typography } from "../../theme";
 import { authErrorMessage } from "./authError";
-import AuthBrandHeader, { useAuthTopOffset } from "./AuthBrandHeader";
-import { brandMarginBelowBack } from "./authBrand";
 
 type Props = { onBack: () => void; onSuccess: () => void };
 
 export default function ForgotPasswordScreen({ onBack, onSuccess }: Props): React.JSX.Element {
-  const topOffset = useAuthTopOffset();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -75,8 +72,6 @@ export default function ForgotPasswordScreen({ onBack, onSuccess }: Props): Reac
           <AppIcon icon={ArrowLeft} color="#2F6B5F" />
           <Text style={styles.backText}>Quay lại</Text>
         </Pressable>
-        {/* Logo top at the shared top offset (same as Đăng nhập), under "Quay lại". */}
-        <View style={{ marginTop: brandMarginBelowBack(topOffset) }}><AuthBrandHeader variant="compact" /></View>
         <Text style={styles.title}>Quên mật khẩu</Text>
         {step !== "request" && <Text style={styles.hint}>{step === "verify"
           ? `Nhập mã 8 số đã gửi tới ${resetEmail}. Mã có hiệu lực 10 phút.`
@@ -129,7 +124,7 @@ const styles = StyleSheet.create({
   content: { alignSelf: "center", flexGrow: 1, maxWidth: 560, padding: 24, width: "100%" },
   backButton: { alignItems: "center", alignSelf: "flex-start", backgroundColor: "#FFFFFF", borderColor: "#DCE3DE", borderRadius: 12, borderWidth: 1, flexDirection: "row", gap: 8, minHeight: 44, paddingHorizontal: 12 },
   backText: { color: "#2F6B5F", fontSize: typography.bodySmall.fontSize, fontWeight: "700" },
-  title: { ...typography.pageTitle, color: colors.text, marginBottom: 12, textAlign: "center" },
+  title: { ...typography.pageTitle, color: colors.text, marginBottom: 12, marginTop: 30 },
   hint: { color: "#68736F", fontSize: typography.body.fontSize, lineHeight: 23, marginBottom: 24 },
   email: { color: "#2F6B5F", fontSize: typography.body.fontSize, fontWeight: "600", marginBottom: 16 },
   emailRow: { alignItems: "center", backgroundColor: "#FFFFFF", borderColor: "#DCE3DE", borderRadius: 12, borderWidth: 1, flexDirection: "row", marginBottom: 12 },

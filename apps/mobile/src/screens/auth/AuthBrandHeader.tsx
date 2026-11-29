@@ -14,7 +14,7 @@ export function useAuthTopOffset(): number {
 
 /**
  * Centred brand block above the auth screens' titles: the logo, then the "SmartKitchen" wordmark (bold, primary green,
- * normal case). No tagline. Đăng nhập uses the large variant; Đăng ký and Quên mật khẩu the compact one.
+ * normal case). No tagline. Used on Đăng nhập (Đăng ký and Quên mật khẩu have no brand block).
  */
 type Props = {
   variant?: AuthBrandVariant;

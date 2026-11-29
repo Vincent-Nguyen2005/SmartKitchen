@@ -63,11 +63,13 @@ export default function LoginScreen({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.container}
       >
-        {/* Logo top at the shared top offset (authTopOffset); free space below the button, "Đăng ký" pinned at the bottom. */}
+        {/* Logo top at the top offset (authTopOffset); the form centred below it; "Đăng ký" pinned at the bottom. */}
         <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.content, { paddingTop: topOffset }]} keyboardShouldPersistTaps="handled">
-        <View style={styles.main}>
-          {/* No visible title: the brand block names the screen for screen readers ("Đăng nhập"). */}
-          <AuthBrandHeader variant="large" bottomGap={LOGIN_FORM_GAP} screenLabel="Đăng nhập" />
+        {/* No visible title: the brand block names the screen for screen readers ("Đăng nhập"). */}
+        <AuthBrandHeader variant="large" bottomGap={0} screenLabel="Đăng nhập" />
+        {/* The form, centred between the wordmark and the footer, at least LOGIN_FORM_GAP from each. */}
+        <View style={styles.formArea}>
+        <View>
           <View style={styles.emailRow}>
             <TextInput
               accessibilityLabel="Tên email"
@@ -125,6 +127,7 @@ export default function LoginScreen({
             )}
           </Pressable>
         </View>
+        </View>
         <Pressable
           onPress={() => navigation?.navigate("Register")}
           style={styles.footer}
@@ -145,8 +148,9 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: "#F7F8F4" },
   container: { flex: 1 },
   content: { flexGrow: 1, maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
-  // Anchored to the top; takes the free height below the button (none with the keyboard open: the screen scrolls).
-  main: { flexGrow: 1, paddingBottom: 12 },
+  // The free height between the wordmark and the footer; the form is centred in it with at least LOGIN_FORM_GAP above
+  // and below (on short screens just those gaps; with the keyboard open the screen scrolls).
+  formArea: { flexGrow: 1, justifyContent: "center", paddingVertical: LOGIN_FORM_GAP },
   emailRow: {
     alignItems: "center",
     backgroundColor: "#FFFFFF",
