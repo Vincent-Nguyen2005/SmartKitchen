@@ -110,7 +110,7 @@ export default function ForgotPasswordScreen({ onBack, onSuccess }: Props): Reac
         </>}
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => { void (step === "request" ? requestCode() : step === "verify" ? verifyCode() : confirm()); }} style={styles.button}>
-          {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>{step === "request" ? "Gửi mã đặt lại" : step === "verify" ? "Xác minh mã" : "Đổi mật khẩu"}</Text>}
+          {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>{step === "request" ? "Gửi mã" : step === "verify" ? "Xác minh mã" : "Đổi mật khẩu"}</Text>}
         </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>

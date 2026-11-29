@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { authBrandSizes, authTopOffset, BRAND_NAME, LOGIN_FORM_GAP } from "./authBrand";
+import { authBrandSizes, BRAND_NAME, LOGIN_FORM_GAP } from "./authBrand";
 
 const root = [path.join(process.cwd(), "src"), path.join(process.cwd(), "apps", "mobile", "src")].find((dir) => existsSync(dir)) as string;
 const source = (file: string) => readFileSync(path.join(root, "screens", "auth", file), "utf8");
@@ -33,25 +33,41 @@ test("a screen without a visible title is still named for screen readers (brand 
   assert.match(header, /accessibilityLabel=\{screenLabel\}/);
 });
 
-test("top offset: 15 % of the height inside the safe area, clamped to 40–120 px", () => {
-  assert.equal(authTopOffset(600), 90);   // 360 × 640 phone minus status / navigation bars
-  assert.equal(authTopOffset(760), 114);  // a normal phone: around the upper fifth
-  assert.equal(authTopOffset(200), 40);   // tiny: never under 40 (notch)
-  assert.equal(authTopOffset(1200), 120); // tablet / tall web window: never over 120
+test("Đăng nhập: logo + wordmark + form are one group at about 45 % of the space above the pinned footer", () => {
+  const login = source("LoginScreen.tsx");
+  // The group sits between two spacers sharing the free height 9 : 11; nothing else is centred or offset.
+  assert.match(login, /spacerAbove: \{ flexGrow: 9 \}/);
+  assert.match(login, /spacerBelow: \{ flexGrow: 11 \}/);
+  assert.doesNotMatch(login, /paddingTop: topOffset|useAuthTopOffset|formArea/);
+  const above = login.indexOf("<View style={styles.spacerAbove} />");
+  const brand = login.indexOf("<AuthBrandHeader");
+  const button = login.indexOf("styles.primaryButton,");
+  const below = login.indexOf("<View style={styles.spacerBelow} />");
+  const footer = login.indexOf("Chưa có tài khoản?");
+  assert.ok(above < brand && brand < login.indexOf("Tên email") && login.indexOf("Quên mật khẩu?") < button && button < below && below < footer);
+  // Short screens: the group starts at the content padding (24 px); the footer comes after the group.
+  assert.match(login, /content: \{ flexGrow: 1, maxWidth: 560, padding: 24,/);
+  assert.match(login, /KeyboardAvoidingView/);
+  assert.doesNotMatch(login, /Chào mừng trở lại|SMARTKITCHEN|kicker|Đăng nhập để quản lý căn bếp/);
 });
 
-test("Đăng nhập: brand block at the top offset; the form centred between the wordmark and the footer (≥ 32 px gaps)", () => {
+test("Đăng nhập spacing: wordmark → email 40, email → mật khẩu 14, mật khẩu → Quên mật khẩu? 10, Quên mật khẩu? → button 20", () => {
   const login = source("LoginScreen.tsx");
-  assert.equal(LOGIN_FORM_GAP, 32);
-  assert.match(login, /contentContainerStyle=\{\[styles\.content, \{ paddingTop: topOffset \}\]\}/);
-  assert.match(login, /<AuthBrandHeader variant="large" bottomGap=\{0\} screenLabel="Đăng nhập" \/>/);
-  assert.match(login, /formArea: \{ flexGrow: 1, justifyContent: "center", paddingVertical: LOGIN_FORM_GAP \}/);
-  // Order: brand block, then the form area (inputs, Quên mật khẩu?, button), then the pinned footer.
-  const brand = login.indexOf("<AuthBrandHeader");
-  const form = login.indexOf("<View style={styles.formArea}>");
-  assert.ok(brand < form && form < login.indexOf("Tên email") && login.indexOf("Quên mật khẩu?") < login.indexOf("Chưa có tài khoản?"));
-  assert.doesNotMatch(login, /Chào mừng trở lại|SMARTKITCHEN|kicker|Đăng nhập để quản lý căn bếp/);
-  assert.match(login, /KeyboardAvoidingView/);
+  assert.equal(LOGIN_FORM_GAP, 40);
+  assert.match(login, /<AuthBrandHeader variant="large" bottomGap=\{LOGIN_FORM_GAP\} screenLabel="Đăng nhập" \/>/);
+  const style = (name: string) => login.slice(login.indexOf(`  ${name}:`), login.indexOf("},", login.indexOf(`  ${name}:`)) + 2);
+  assert.match(style("emailRow"), /marginBottom: 14/);
+  assert.match(style("passwordRow"), /marginBottom: 0/);
+  assert.match(style("forgotPassword"), /paddingBottom: 10, paddingTop: 10/);
+  assert.match(style("primaryButton"), /marginTop: 10/);
+});
+
+test("Quên mật khẩu: the send button says 'Gửi mã'; resend stays 'Gửi lại mã'", () => {
+  const forgot = source("ForgotPasswordScreen.tsx");
+  assert.match(forgot, /"Gửi mã"/);
+  assert.doesNotMatch(forgot, /Gửi mã đặt lại/);
+  assert.match(forgot, />Gửi lại mã</);
+  assert.match(source("OtpVerificationScreen.tsx"), /"Gửi lại mã"/);
 });
 
 test("Đăng ký and Quên mật khẩu have no brand block (original layout)", () => {

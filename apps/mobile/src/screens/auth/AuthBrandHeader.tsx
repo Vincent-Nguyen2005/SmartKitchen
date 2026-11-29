@@ -1,16 +1,8 @@
 import React from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { StyleSheet, Text, View } from "react-native";
 import AppLogo from "../../components/AppLogo";
 import { BRAND_COLORS } from "../../components/brandMark";
-import { authBrandSizes, authTopOffset, BRAND_NAME, type AuthBrandVariant } from "./authBrand";
-
-/** The auth screens' top offset for this window (authTopOffset: 15 % of the height inside the safe area, 40–120 px). */
-export function useAuthTopOffset(): number {
-  const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  return authTopOffset(height - insets.top - insets.bottom);
-}
+import { authBrandSizes, BRAND_NAME, type AuthBrandVariant } from "./authBrand";
 
 /**
  * Centred brand block above the auth screens' titles: the logo, then the "SmartKitchen" wordmark (bold, primary green,
