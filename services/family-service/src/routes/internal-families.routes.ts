@@ -6,8 +6,8 @@ import { isDatabaseUnavailable } from "../database-error";
 import { lookupProfiles, ProfileLookupError } from "../services/user-profiles";
 import { effectiveRole } from "../services/roles";
 
-const params = z.object({ id: z.string().uuid() });
-const membershipsBody = z.object({ userIds: z.array(z.string().uuid()).min(1).max(500) });
+const params = z.object({ id: z.string().guid() });
+const membershipsBody = z.object({ userIds: z.array(z.string().guid()).min(1).max(500) });
 
 /**
  * Service-to-service only (x-api-key = INTERNAL_API_KEY; the gateway blocks every path with an "internal" segment).

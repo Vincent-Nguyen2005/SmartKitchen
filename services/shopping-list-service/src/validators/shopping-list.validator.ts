@@ -2,11 +2,11 @@ import { z } from "zod";
 import { quantityProblem } from "../lib/quantity-rule";
 
 export const familyQuerySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
 });
 
 export const idParamSchema = z.object({
-  id: z.string().uuid(),
+  id: z.string().guid(),
 });
 
 export const updateItemBodySchema = z
@@ -22,8 +22,8 @@ export const updateItemBodySchema = z
 export type UpdateItemBody = z.infer<typeof updateItemBodySchema>;
 
 const addItemFields = z.object({
-  familyId: z.string().uuid(),
-  shoppingListId: z.string().uuid().optional(),
+  familyId: z.string().guid(),
+  shoppingListId: z.string().guid().optional(),
   name: z.string().trim().min(1).max(100),
   quantity: z.number().finite().positive().max(1_000_000).default(1),
   unit: z.enum(["GRAM", "KILOGRAM", "MILLILITER", "LITER", "PIECE", "PACK", "BOTTLE", "CAN", "BOX"]).default("PIECE"),
@@ -45,7 +45,7 @@ export const addItemBodySchema = addItemFields.superRefine(checkQuantity);
 
 /** POST /items/ensure: "Thêm vào Giỏ hàng" from "Cần mua tuần này" (at least these quantities, idempotent). */
 export const ensureItemsBodySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   items: z.array(addItemFields.omit({ familyId: true, shoppingListId: true, note: true }).superRefine(checkQuantity)).min(1).max(100),
 });
 
@@ -68,24 +68,24 @@ export const deliverySchema = z.object({
  * shelf-life days for the expiry on delivery).
  */
 const checkoutItemsSchema = z.array(z.object({
-  id: z.string().uuid(),
+  id: z.string().guid(),
   categoryName: z.string().trim().min(1).max(50).optional(),
   shelfLifeDays: z.number().int().min(0).max(3650).optional(),
 })).max(200).default([]);
 export const checkoutBodySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   delivery: deliverySchema,
   items: checkoutItemsSchema,
   /** "Tổng thanh toán" the app showed; a different server total answers 409 TOTAL_CHANGED (nothing written). */
   expectedTotal: z.number().int().min(0).optional(),
 });
 /** POST /checkout/preview: Tạm tính / Khuyến mãi / Tổng thanh toán for the active cart. */
-export const checkoutPreviewBodySchema = z.object({ familyId: z.string().uuid(), items: checkoutItemsSchema });
+export const checkoutPreviewBodySchema = z.object({ familyId: z.string().guid(), items: checkoutItemsSchema });
 
-export const generateBodySchema = z.object({ familyId: z.string().uuid() });
+export const generateBodySchema = z.object({ familyId: z.string().guid() });
 
 export const ordersQuerySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   page: z.coerce.number().int().min(1).max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
 });
@@ -118,7 +118,7 @@ export const failOrderBodySchema = z.object({ reason: z.string().trim().min(1, "
 
 /** GET /spending ("Chi tiêu"): a Vietnam month (default: the current one) of the family's purchases. */
 export const spendingQuerySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "month must be YYYY-MM").optional(),
   page: z.coerce.number().int().min(1).max(1000).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),

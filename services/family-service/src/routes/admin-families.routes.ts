@@ -10,7 +10,7 @@ const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   q: z.string().trim().max(200).optional(),
 });
-const detailParams = z.object({ id: z.string().uuid() });
+const detailParams = z.object({ id: z.string().guid() });
 
 const fail = (res: Response, status: number, error: string, message: string): void => {
   res.status(status).json({ error, message });

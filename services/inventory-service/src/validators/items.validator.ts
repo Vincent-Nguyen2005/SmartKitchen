@@ -22,7 +22,7 @@ const ItemStatusEnum = z.enum([
 ]);
 
 export const createItemSchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   name: z.string().trim().min(1, "Name is required").max(100),
   description: z.string().max(500).optional(),
   quantity: z.number().finite().min(0).default(0),
@@ -30,7 +30,7 @@ export const createItemSchema = z.object({
   /** PIECE only: "quả", "trái", "bìa", "nải" ("cái" / null = the plain word); ignored for other units. */
   unitLabel: z.enum(PIECE_WORDS).nullable().optional(),
   minQuantity: z.number().finite().min(0).optional(),
-  categoryId: z.string().uuid().optional(),
+  categoryId: z.string().guid().optional(),
   /** Free-text group ("Nhóm"), e.g. "Rau củ"; the matching category is created on first use. */
   categoryName: z.string().trim().min(1).max(50).optional(),
   storageLocation: StorageLocationEnum.default("FRIDGE"),
@@ -43,7 +43,13 @@ export const createItemSchema = z.object({
   barcode: z.string().trim().regex(/^\d{8,14}$/, "Barcode must contain 8 to 14 digits").optional(),
 });
 
-export const updateItemSchema = createItemSchema.omit({ familyId: true, expiryDate: true }).partial().extend({
+// zod 4 keeps .default() inside .partial(): without these overrides an update that omits quantity / unit / storage
+// place would reset them to 0 / PIECE / FRIDGE (quantity 0 even marks the row used up). Same constraints, no default.
+export const updateItemSchema = createItemSchema.omit({ familyId: true, expiryDate: true }).extend({
+  quantity: z.number().finite().min(0),
+  unit: UnitEnum,
+  storageLocation: StorageLocationEnum,
+}).partial().extend({
   expiryDate: z.string().datetime().nullable().optional().transform((value) => value === undefined ? undefined : value === null ? null : new Date(value)),
   status: ItemStatusEnum.optional(),
 }).strict().refine((data) => Object.keys(data).length > 0, {
@@ -52,7 +58,7 @@ export const updateItemSchema = createItemSchema.omit({ familyId: true, expiryDa
 
 /** GET /items/match: catalog product and existing Kho rows for a name (before creating). */
 export const matchItemQuerySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   name: z.string().trim().min(1).max(100),
   unit: UnitEnum.default("PIECE"),
 });
@@ -65,8 +71,8 @@ export const addQuantitySchema = z.object({
 });
 
 export const listItemsQuerySchema = z.object({
-  familyId: z.string().uuid(),
-  categoryId: z.string().uuid().optional(),
+  familyId: z.string().guid(),
+  categoryId: z.string().guid().optional(),
   status: ItemStatusEnum.optional(),
   storageLocation: StorageLocationEnum.optional(),
   search: z.string().optional(),
@@ -82,8 +88,10 @@ export const consumeItemSchema = z.object({
   quantity: z.number().finite().positive(),
 }).strict();
 
-export type CreateItemInput = z.infer<typeof createItemSchema>;
-export type UpdateItemInput = z.infer<typeof updateItemSchema>;
+/** zod 4 types an optional field with a transform as a required key (undefined when absent): keep it optional. */
+type OptionalExpiry<T> = Omit<T, "expiryDate"> & { expiryDate?: T extends { expiryDate: infer E } ? E : never };
+export type CreateItemInput = OptionalExpiry<z.infer<typeof createItemSchema>>;
+export type UpdateItemInput = OptionalExpiry<z.infer<typeof updateItemSchema>>;
 export type ListItemsQuery = z.infer<typeof listItemsQuerySchema>;
 
-export const itemScopeQuerySchema = z.object({ familyId: z.string().uuid() });
+export const itemScopeQuerySchema = z.object({ familyId: z.string().guid() });

@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 export const applyPurchaseSchema = z.object({
-  externalPurchaseId: z.string().uuid(),
-  familyId: z.string().uuid(),
-  createdByUserId: z.string().uuid(),
+  externalPurchaseId: z.string().guid(),
+  familyId: z.string().guid(),
+  createdByUserId: z.string().guid(),
   name: z.string().trim().min(1).max(100),
   quantity: z.number().finite().positive().max(1_000_000),
   unit: z.enum(["GRAM", "KILOGRAM", "MILLILITER", "LITER", "PIECE", "PACK", "BOTTLE", "CAN", "BOX"]),

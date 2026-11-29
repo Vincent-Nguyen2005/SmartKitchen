@@ -16,12 +16,12 @@
     "test": "pnpm run build && node --test dist/__tests__/recipe.service.test.js dist/__tests__/recipe.routes.test.js dist/__tests__/recipe.steps.test.js dist/__tests__/recipe.seasonings.test.js dist/__tests__/recipe.health-tags.test.js dist/__tests__/recipe.per-person.test.js dist/__tests__/recipe.seed-realism.test.js"
   },
   "dependencies": {
-    "express": "^4.19.2",
+    "express": "^4.22.3",
     "@prisma/client": "5.22.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "prisma": "5.22.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^5.5.4",

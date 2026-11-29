@@ -28,7 +28,7 @@ const createBody = z.object({
 });
 const statusBody = z.object({ active: z.boolean() });
 const passwordBody = z.object({ password: PASSWORD });
-const idParam = z.object({ id: z.string().uuid() });
+const idParam = z.object({ id: z.string().guid() });
 const listQuery = z.object({ q: z.string().trim().max(200).optional() });
 
 type ShipperRow = { id: string; email: string; fullName: string | null; phone: string | null; avatarUrl?: string | null; disabledAt: Date | null; createdAt: Date };

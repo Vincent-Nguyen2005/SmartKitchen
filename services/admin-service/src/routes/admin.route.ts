@@ -45,6 +45,8 @@ const unitLabelSchema = z.preprocess(emptyToNull, z.enum(UNIT_WORDS).nullable().
 
 const ingredientSchema = z.object({ name: z.string().min(1), category: z.string().min(1), defaultUnit: z.string().min(1), shelfLifeDays: z.number().int().nonnegative().max(3650).nullable().optional(), caloriesPer100g: z.number().nonnegative().nullable().optional(), proteinPer100g: z.number().nonnegative().nullable().optional(), carbsPer100g: z.number().nonnegative().nullable().optional(), fatPer100g: z.number().nonnegative().nullable().optional(), allergenTags: z.array(z.string()).default([]), isActive: z.boolean().optional(), imageUrl: imageUrlSchema, imageSource: creditSchema(2048), imageAuthor: creditSchema(300), imageLicense: creditSchema(100), englishName: creditSchema(120), discountPercent: discountPercentSchema, promoStartDate: promoStartDateSchema, promoEndDate: promoEndDateSchema, price: priceSchema, packGrams: z.preprocess(emptyToNull, z.number().int("Khối lượng phải là số nguyên (g)").positive("Khối lượng phải lớn hơn 0").max(100_000).nullable().optional()), pieceGrams: z.preprocess(emptyToNull, z.number().int("Khối lượng phải là số nguyên (g)").positive("Khối lượng phải lớn hơn 0").max(100_000).nullable().optional()), unitLabel: unitLabelSchema });
 type IngredientInput = z.infer<typeof ingredientSchema>;
+/** PUT /ingredients/:id: zod 4 keeps .default() inside .partial(), so allergenTags is redefined without one (an update that omits it must not clear it). */
+export const ingredientUpdateSchema = ingredientSchema.extend({ allergenTags: z.array(z.string()) }).partial();
 type PromoBefore = { imageUrl: string | null; discountPercent: number | null; promoEndDate: Date | null; promoStartDate?: Date | null } | null;
 
 /**
@@ -182,7 +184,7 @@ router.post("/ingredients", async (request, response) => {
   return response.status(201).json({ ...item, promotionSync: await promotionSync.sync(item, false) });
 });
 router.put("/ingredients/:id", async (request, response) => {
-  const parsed = ingredientSchema.partial().safeParse(request.body); if (!parsed.success) return resultError(response, parsed.error.flatten());
+  const parsed = ingredientUpdateSchema.safeParse(request.body); if (!parsed.success) return resultError(response, parsed.error.flatten());
   const before = await prisma.masterIngredient.findUnique({ where: { id: request.params.id } }); if (!before) return response.status(404).json({ error: "NOT_FOUND", message: "Ingredient not found" });
   const columns = promoColumns(parsed.data, before);
   const windowProblem = promoWindowProblem(columns); if (windowProblem) return promoWindowError(response, windowProblem);

@@ -24,7 +24,7 @@ import { promotionStatus, vnDay, type PromotionRule } from "./checkout-promotion
 const isDay = (day: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
 const daySchema = z.string().refine(isDay, "Ngày không hợp lệ (YYYY-MM-DD)");
 const optionalInt = (min: number, max: number, message: string) =>
-  z.preprocess((value) => (value === "" || value === undefined ? null : value), z.number({ invalid_type_error: message }).int(message).min(min, message).max(max, message).nullable());
+  z.preprocess((value) => (value === "" || value === undefined ? null : value), z.number({ error: message }).int(message).min(min, message).max(max, message).nullable());
 
 export const promotionInputSchema = z.object({
   name: z.string().trim().min(1, "Nhập tên chương trình").max(120, "Tên tối đa 120 ký tự"),
@@ -32,7 +32,7 @@ export const promotionInputSchema = z.object({
   groups: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
   productIds: z.array(z.string().trim().min(1).max(64)).max(200).default([]),
   type: z.enum(["PERCENT", "AMOUNT"]),
-  value: z.number({ invalid_type_error: "Nhập mức giảm" }).int("Mức giảm phải là số nguyên"),
+  value: z.number({ error: "Nhập mức giảm" }).int("Mức giảm phải là số nguyên"),
   maxDiscount: optionalInt(1_000, 100_000_000, "Giảm tối đa từ 1.000 đ").default(null),
   minSubtotal: optionalInt(0, 1_000_000_000, "Đơn tối thiểu không hợp lệ").default(null),
   startDate: daySchema,

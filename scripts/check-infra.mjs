@@ -27,7 +27,7 @@ const check = (ok, message, level = fail) => (ok ? pass(message) : level(message
 const routes = [...read("apps/gateway/src/config/routes.ts").matchAll(/prefix: "([^"]+)", serviceName: "([^"]+)", envKey: "([^"]+)", defaultTarget: "http:\/\/localhost:(\d+)"/g)]
   .map(([, prefix, serviceName, envKey, port]) => ({ prefix, serviceName, envKey, port: Number(port) }));
 
-/** Minimal docker-compose reader: top-level services, their host:container port and environment keys. */
+/** Minimal docker-compose reader: top-level services, their published ports (host IP, host, container) and environment keys. */
 const parseCompose = (text) => {
   const services = {};
   let current = null;
@@ -37,8 +37,8 @@ const parseCompose = (text) => {
     if (service) { current = services[service[1]] = { ports: [], env: {} }; inEnvBlock = false; continue; }
     if (/^\S/.test(line)) { current = null; continue; }
     if (!current) continue;
-    const ports = line.match(/^ {4}ports:\s*\["(?:127\.0\.0\.1:)?(\d+):(\d+)"\]/);
-    if (ports) current.ports.push({ host: Number(ports[1]), container: Number(ports[2]) });
+    const ports = line.match(/^ {4}ports:\s*\[(.*)\]/);
+    if (ports) for (const [, ip, host, container] of ports[1].matchAll(/"(?:([\d.]+):)?(\d+):(\d+)"/g)) current.ports.push({ ip: ip ?? "0.0.0.0", host: Number(host), container: Number(container) });
     const inline = line.match(/^ {4}environment:\s*\{(.*)\}\s*$/);
     if (inline) { for (const pair of inline[1].split(/,\s*(?=[A-Z_]+:)/)) { const [key, ...rest] = pair.split(":"); current.env[key.trim()] = rest.join(":").trim().replace(/^"|"$/g, ""); } inEnvBlock = false; continue; }
     if (/^ {4}environment:\s*$/.test(line)) { inEnvBlock = true; continue; }
@@ -65,12 +65,33 @@ for (const route of routes) {
   const serviceLevel = INFRA_OWNED.has(route.serviceName) ? fail : warn; // other owners' compose blocks only warn
   check(Boolean(service), `${route.prefix} -> compose service "${route.serviceName}" exists`, serviceLevel);
   if (!service) continue;
-  check(service.ports.some((port) => port.host === route.port && port.container === route.port), `${route.serviceName} publishes ${route.port}:${route.port} (gateway default target)`, serviceLevel);
+  // Services are reached through the gateway over the compose network only (QA 2026-11 H1): no host port, ever.
+  check(service.ports.length === 0, `${route.serviceName} publishes no host port (reached via the gateway / compose network)`);
   const expected = `http://${route.serviceName}:${route.port}`;
   check(compose.gateway?.env[route.envKey] === expected, `gateway env ${route.envKey}=${expected}`);
   check(compose["admin-service"]?.env[route.envKey] === expected, `admin health monitor env ${route.envKey}=${expected}`);
 }
 check(compose["admin-service"]?.env.GATEWAY_URL === "http://gateway:4000", "admin health monitor env GATEWAY_URL=http://gateway:4000");
+
+// ---------- 1b. network exposure and database credentials (QA 2026-11 H1) ----------
+console.log("\n# Network exposure and database credentials");
+const gatewayPorts = compose.gateway?.ports ?? [];
+check(gatewayPorts.length === 1 && gatewayPorts[0].ip === "127.0.0.1" && gatewayPorts[0].host === 4000 && gatewayPorts[0].container === 4000, "gateway publishes only 127.0.0.1:4000 (ngrok / cloudflared forward localhost)");
+const publishing = Object.entries(compose).filter(([name, service]) => name !== "gateway" && service.ports.length > 0).map(([name]) => name);
+check(publishing.length === 0, `no other service or database publishes a host port${publishing.length ? ` (found: ${publishing.join(", ")})` : ""}`);
+const databases = Object.keys(compose).filter((name) => name.endsWith("-db"));
+for (const file of ["docker-compose.yml", "docker-compose.prod.yml"]) {
+  const text = read(file);
+  const services = parseCompose(text);
+  const dbs = Object.entries(services).filter(([name]) => name.endsWith("-db"));
+  const weak = dbs.filter(([, service]) => !/^\$\{POSTGRES_PASSWORD:\?/.test(service.env.POSTGRES_PASSWORD ?? "")).map(([name]) => name);
+  check(dbs.length > 0 && weak.length === 0, `${file}: every database password is the required \${POSTGRES_PASSWORD} (no default)${weak.length ? ` (not: ${weak.join(", ")})` : ""}`);
+  const urls = Object.entries(services).filter(([, service]) => service.env.DATABASE_URL);
+  const badUrls = urls.filter(([, service]) => !service.env.DATABASE_URL.includes("${POSTGRES_PASSWORD}@")).map(([name]) => name);
+  check(urls.length > 0 && badUrls.length === 0, `${file}: every DATABASE_URL takes its password from \${POSTGRES_PASSWORD}${badUrls.length ? ` (not: ${badUrls.join(", ")})` : ""}`);
+  check(!/postgres(?:ql)?:\/\/postgres:postgres@|POSTGRES_PASSWORD:\s*postgres\b/.test(text), `${file}: no default "postgres" password anywhere`);
+}
+check(databases.length === 11, `11 databases in docker-compose.yml (found ${databases.length})`);
 
 // ---------- 2. .env.example completeness (infra-owned workspaces) ----------
 console.log("\n# .env.example lists every variable the code reads");

@@ -5,9 +5,9 @@ import { requireFamilyMembership } from "../middleware/family-scope";
 import { ConsumptionService } from "../services/consumption.service";
 
 const querySchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   days: z.coerce.number().int().min(7).max(365).default(90),
-  cursor: z.string().uuid().optional(),
+  cursor: z.string().guid().optional(),
   limit: z.coerce.number().int().min(1).max(250).default(250),
 });
 

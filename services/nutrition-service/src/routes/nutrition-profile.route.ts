@@ -41,7 +41,7 @@ export const profileInputSchema = profileSchema;
 
 function getUserId(request: Request, response: Response): string | undefined {
   const userId = request.header("X-User-Id");
-  if (!userId || !z.string().uuid().safeParse(userId).success) {
+  if (!userId || !z.string().guid().safeParse(userId).success) {
     response
       .status(401)
       .json({ error: "A valid authenticated user is required." });
@@ -136,8 +136,8 @@ router.put("/", async (request, response) => {
 const customTags = z.array(z.string().trim().min(1).max(80)).max(30).optional();
 const healthSelectionSchema = z
   .object({
-    allergyIds: z.array(z.string().uuid()),
-    conditionIds: z.array(z.string().uuid()),
+    allergyIds: z.array(z.string().guid()),
+    conditionIds: z.array(z.string().guid()),
     /** Free text not in the catalogs: kept on the profile, ignored by the suggestion filter. */
     customAllergies: customTags,
     customConditions: customTags,
@@ -474,7 +474,7 @@ router.delete("/meals/:id", async (request, response) => {
   const userId = getUserId(request, response);
   if (!userId) return;
 
-  const idResult = z.string().uuid().safeParse(request.params.id);
+  const idResult = z.string().guid().safeParse(request.params.id);
   if (!idResult.success) {
     response.status(400).json({ error: "A valid meal log ID is required." });
     return;

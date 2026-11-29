@@ -7,9 +7,9 @@ import { loadCatalogLabels, type CatalogLabel } from "../services/photo-recognit
 
 /** POST /cook: the dish's ingredients (scaled by the app; seasonings and amounts like "vừa ăn" left out). */
 export const cookSchema = z.object({
-  familyId: z.string().uuid(),
+  familyId: z.string().guid(),
   /** Client-made id of this "Đã ăn" tap; a retry with the same id changes nothing. */
-  cookId: z.string().uuid(),
+  cookId: z.string().guid(),
   dishName: z.string().trim().max(120).optional(),
   ingredients: z.array(z.object({
     name: z.string().trim().min(1).max(100),

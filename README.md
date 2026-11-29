@@ -69,7 +69,9 @@ Full documentation (architecture, gateway, notification and admin services, trou
    docker exec -it smartkitchen-auth-db psql -U postgres -d auth_db -c "SELECT 1;"
    ```
 
-The health script checks ports 4000 through 4011 and exits non-zero unless all twelve endpoints return HTTP 200 with `status: "OK"`.
+The health script asks the gateway (`http://localhost:4000/health` and `/api/health`, which checks every service over the compose network) and exits non-zero unless the gateway and all eleven services are up.
+
+Only the gateway is published on the host, bound to `127.0.0.1:4000`; ngrok / cloudflared forward that port. Databases and services have no host ports. Use `docker compose -p smartkitchen exec <name>-db psql -U postgres -d <name>_db` for a database shell. The database password comes from `POSTGRES_PASSWORD` in `.env` (required); to rotate it, see [docs/ops/rotate-db-passwords.md](docs/ops/rotate-db-passwords.md).
 
 ## Development
 

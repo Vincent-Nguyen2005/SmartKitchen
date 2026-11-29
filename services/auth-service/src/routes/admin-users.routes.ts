@@ -10,7 +10,7 @@ const listQuery = z.object({
   q: z.string().trim().max(200).optional(),
   role: z.nativeEnum(Role).optional(),
 });
-const profileBody = z.object({ ids: z.array(z.string().uuid()).max(1000) });
+const profileBody = z.object({ ids: z.array(z.string().guid()).max(1000) });
 
 const fail = (res: Response, status: number, error: string, message: string): void => {
   res.status(status).json({ error, message });
