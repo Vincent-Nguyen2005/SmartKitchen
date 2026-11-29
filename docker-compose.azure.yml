@@ -1,0 +1,80 @@
+# Azure VM override (docs/deploy/azure.md). Use it ONLY together with docker-compose.yml:
+#   docker compose -p smartkitchen -f docker-compose.yml -f docker-compose.azure.yml up -d
+# (scripts/deploy/*.sh do this). docker-compose.prod.yml is a different, standalone self-host stack: never mix them.
+#
+# - Caddy is the ONLY container that publishes host ports (80 and 443): HTTPS for https://${PUBLIC_HOST} with an
+#   automatic Let's Encrypt certificate (deploy/caddy/Caddyfile). The gateway's 127.0.0.1:4000 binding is removed;
+#   Caddy reaches it over the compose network. No database or service publishes a port.
+# - Every service restarts after a crash or a VM reboot (restart: unless-stopped).
+# - No secrets here: everything comes from ./.env (keys in .env.production.example).
+# - Needs Docker Compose 2.24.4+ (!override).
+
+services:
+  auth-db:
+    restart: unless-stopped
+  auth-service:
+    restart: unless-stopped
+  family-db:
+    restart: unless-stopped
+  family-service:
+    restart: unless-stopped
+  inventory-db:
+    restart: unless-stopped
+  inventory-service:
+    restart: unless-stopped
+  nutrition-db:
+    restart: unless-stopped
+  nutrition-service:
+    restart: unless-stopped
+  meal-diary-db:
+    restart: unless-stopped
+  meal-diary-service:
+    restart: unless-stopped
+  recipe-db:
+    restart: unless-stopped
+  recipe-service:
+    restart: unless-stopped
+  menu-db:
+    restart: unless-stopped
+  menu-service:
+    restart: unless-stopped
+  shopping-list-db:
+    restart: unless-stopped
+  shopping-list-service:
+    restart: unless-stopped
+  payment-db:
+    restart: unless-stopped
+  payment-service:
+    restart: unless-stopped
+  notification-db:
+    restart: unless-stopped
+  notification-service:
+    restart: unless-stopped
+  admin-db:
+    restart: unless-stopped
+  admin-service:
+    restart: unless-stopped
+  gateway:
+    restart: unless-stopped
+    # Behind Caddy only: no host port at all.
+    ports: !override []
+    environment:
+      # One proxy (Caddy) in front: trust its X-Forwarded-For so rate limits count the real client.
+      TRUST_PROXY: "true"
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports: ["80:80", "443:443"]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST in .env (the VM's DNS name, without https://)}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and ACME account: keep them, or Let's Encrypt rate limits may block re-issuing.
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck: { test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:2019/config/ || exit 1"], interval: 30s, timeout: 5s, retries: 3, start_period: 20s }
+
+volumes:
+  caddy_data:
+  caddy_config:

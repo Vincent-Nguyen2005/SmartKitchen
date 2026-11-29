@@ -1,0 +1,28 @@
+# SmartKitchen on the Azure VM (docker-compose.azure.yml, docs/deploy/azure.md).
+# https://{$PUBLIC_HOST} -> gateway:4000 on the compose network. Caddy gets and renews the Let's Encrypt certificate
+# by itself (ports 80 and 443 must be open) and redirects http:// to https://.
+#
+# Security headers: the gateway already sets them on every response (helmet: HSTS, nosniff, frame options, an API
+# CSP and Cross-Origin-Resource-Policy cross-origin, see apps/gateway/src/app.ts); Caddy passes them through
+# unchanged and only drops its own Server header, so both layers agree.
+
+{$PUBLIC_HOST} {
+	# Largest request the services accept: an 8 MB JSON body (photos are at most 5 MB, multipart). A little headroom.
+	request_body {
+		max_size 10MB
+	}
+
+	header -Server
+
+	reverse_proxy gateway:4000 {
+		# AI suggestions can take up to the gateway's own 120 s proxy timeout.
+		transport http {
+			response_header_timeout 130s
+		}
+	}
+
+	log {
+		# Errors only (the gateway keeps the access log).
+		level ERROR
+	}
+}
