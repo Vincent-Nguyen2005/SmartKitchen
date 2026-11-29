@@ -1,7 +1,7 @@
 /**
  * QA accounts. Registration goes through the real API; the e-mail OTP cannot be received for a reserved domain, so
- * the fixture reads the QA account's own OTP from the auth database (QA rows only, never printed) and verifies it
- * through the API. The QA admin is a QA account promoted in the auth database; the QA shipper is created through the
+ * the fixture sets a fresh code on the QA account itself (stored hashed, as the service does; QA rows only, never
+ * printed) and verifies it through the API. The QA admin is a QA account promoted in the auth database; the QA shipper is created through the
  * admin API like a real one.
  */
 import { api, check, data, inContainer, qaEmail, QA_PREFIX, randomPassword } from "./lib.mjs";
@@ -21,7 +21,11 @@ export async function registerQa(role, name) {
   if (registered.status !== 201) return null;
   let otp = "";
   try {
-    otp = inContainer("auth-service", `${guard}${prisma}p.user.findUnique({ where: { email: process.env.QA_EMAIL }, select: { otpCode: true } }).then(async (u) => { process.stdout.write((u && u.otpCode) || ""); await p.$disconnect(); });`, { QA_EMAIL: email });
+    // OTPs are stored hashed (services/otp.ts): set a fresh code on this QA account with the service's own hashOtp
+    // (keyed by the container's JWT_SECRET, never printed) and use it through the real verify-otp API.
+    otp = inContainer("auth-service", `${guard}${prisma}const { hashOtp, generateOtp, OTP_TTL_MS } = require("/app/dist/services/otp.js"); const code = generateOtp();
+      p.user.updateMany({ where: { email: process.env.QA_EMAIL, isVerified: false }, data: { otpCodeHash: hashOtp(code, process.env.JWT_SECRET), otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0 } })
+        .then(async (r) => { process.stdout.write(r.count === 1 ? code : ""); await p.$disconnect(); });`, { QA_EMAIL: email });
   } catch {
     otp = "";
   }

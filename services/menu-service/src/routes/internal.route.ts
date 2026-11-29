@@ -1,8 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { PrismaClient } from "../../node_modules/.prisma/client-menu";
-import { breakfastToday } from "../services/breakfast-today";
-import { FamilyLookupError, type MembershipLookup } from "../services/family-client";
+import { breakfastToday, type EnsureDay } from "../services/breakfast-today";
+import { FamilyLookupError, lookupMemberships, type MembershipLookup } from "../services/family-client";
+import type { MenuOwner } from "../services/menu.service";
 import { weekProductUsage } from "../services/week-product-usage";
 
 /** Service-to-service only: x-api-key = INTERNAL_API_KEY. The gateway answers 404 for /internal/*. */
@@ -51,14 +52,14 @@ export const recipeUsageHandler = (client: UsageClient): RequestHandler => async
  * today's (Vietnam day) family breakfast dish names, for notification-service's 07:00 morning push. Users without a
  * family are left out. 400 for a bad body, 503 when family-service cannot answer.
  */
-export const breakfastTodayHandler = (client: Pick<PrismaClient, "menu">, lookup?: MembershipLookup): RequestHandler => async (req, res, next) => {
+export const breakfastTodayHandler = (client: Pick<PrismaClient, "menu">, lookup?: MembershipLookup, ensureDay?: EnsureDay): RequestHandler => async (req, res, next) => {
   const userIds = (req.body as { userIds?: unknown } | undefined)?.userIds;
   if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 500 || !userIds.every((id) => typeof id === "string" && id.length > 0 && id.length <= 64)) {
     res.status(400).json({ error: "VALIDATION_ERROR", message: "userIds must be 1-500 ids" });
     return;
   }
   try {
-    res.json(await breakfastToday(userIds as string[], client, { lookup }));
+    res.json(await breakfastToday(userIds as string[], client, { lookup, ensureDay }));
   } catch (error) {
     if (error instanceof FamilyLookupError) {
       res.status(503).json({ error: "FAMILY_UNAVAILABLE", message: "Family lookup is unavailable" });
@@ -80,11 +81,48 @@ export const weekProductUsageHandler = (client: Pick<PrismaClient, "menu">): Req
   }
 };
 
-export const createInternalRouter = (client: InternalClient): Router => {
+const ID = /^[0-9A-Za-z-]{1,64}$/;
+
+/**
+ * POST /internal/family-changed { familyId?, userIds? } -> 202 { owners }: family-service (a member joined / left /
+ * was removed) and nutrition-service (a profile or health selection changed) tell menu-service; the saved menus of
+ * each affected family (or personal owner) are checked at once (allergens replaced right away, other changes after a
+ * quiet period: menu-sync.ts). Answers before the work is done; a failure is logged (counts only).
+ */
+export const familyChangedHandler = (onChange: (owner: MenuOwner) => Promise<unknown>, lookup: MembershipLookup = lookupMemberships): RequestHandler => async (req, res) => {
+  const body = (req.body ?? {}) as { familyId?: unknown; userIds?: unknown };
+  const familyId = typeof body.familyId === "string" && ID.test(body.familyId) ? body.familyId : null;
+  const userIds = Array.isArray(body.userIds) ? body.userIds.filter((id): id is string => typeof id === "string" && ID.test(id)).slice(0, 100) : [];
+  if ((body.familyId !== undefined && body.familyId !== null && !familyId) || (!familyId && userIds.length === 0)) {
+    res.status(400).json({ error: "VALIDATION_ERROR", message: "familyId or userIds required" });
+    return;
+  }
+  const owners = new Map<string, MenuOwner>();
+  if (familyId) owners.set(`family:${familyId}`, { userId: "", familyId });
+  try {
+    const memberships = userIds.length > 0 ? await lookup(userIds) : [];
+    for (const userId of userIds) {
+      const membership = memberships.find((entry) => entry.userId === userId);
+      if (membership) owners.set(`family:${membership.familyId}`, { userId, familyId: membership.familyId, memberCount: membership.memberCount });
+      else owners.set(`user:${userId}`, { userId, familyId: null });
+    }
+  } catch {
+    if (owners.size === 0) { res.status(503).json({ error: "FAMILY_UNAVAILABLE", message: "Family lookup is unavailable" }); return; }
+  }
+  res.status(202).json({ owners: owners.size });
+  for (const owner of owners.values()) {
+    onChange(owner).catch((error) => console.warn(`[menu-service] family change sync failed: ${error instanceof Error ? error.message : String(error)}`));
+  }
+};
+
+export type InternalOptions = { onFamilyChanged?: (owner: MenuOwner) => Promise<unknown>; ensureDay?: EnsureDay; lookup?: MembershipLookup };
+
+export const createInternalRouter = (client: InternalClient, options: InternalOptions = {}): Router => {
   const router = Router();
   router.use(requireInternalKey);
   router.get("/recipes/:recipeId/usage", recipeUsageHandler(client));
-  router.post("/breakfast-today", breakfastTodayHandler(client));
+  router.post("/breakfast-today", breakfastTodayHandler(client, options.lookup, options.ensureDay));
+  if (options.onFamilyChanged) router.post("/family-changed", familyChangedHandler(options.onFamilyChanged, options.lookup));
   router.get("/week-product-usage", weekProductUsageHandler(client));
   return router;
 };

@@ -2,6 +2,7 @@ import { ActivityLevel, Gender, MealSource, MealType, PrismaClient, Prisma } fro
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { calculateDailyCalories } from "../utils/nutrition-calculator";
+import { notifyFamilyChanged } from "../utils/menu-notify";
 import { ageFromBirthDate, dayOf, vnToday } from "../utils/age";
 
 const router = Router();
@@ -99,6 +100,8 @@ router.post("/", async (request, response) => {
     const profile = await prisma.nutritionProfile.create({
       data: { ...data, userId },
     });
+    // Saved family menus follow the new targets (menu-service re-plans from today on).
+    void notifyFamilyChanged({ userIds: [userId] });
     response.status(201).json(profileResponse(profile));
   } catch (error) {
     if (
@@ -126,6 +129,7 @@ router.put("/", async (request, response) => {
       create: { ...data, userId },
       update: data,
     });
+    void notifyFamilyChanged({ userIds: [userId] });
     response.json(profileResponse(profile));
   } catch {
     response.status(500).json({ error: "Unable to update nutrition profile." });
@@ -296,6 +300,8 @@ router.post("/user/profile/health", async (request, response) => {
         await transaction.userHealthCustom.upsert({ where: { userId }, create: { userId, ...custom }, update: custom });
       }
     });
+    // Allergies / conditions changed: menu-service replaces dishes with a new allergen at once, the rest after a pause.
+    void notifyFamilyChanged({ userIds: [userId] });
 
     response.json(await getUserHealth(userId));
   } catch {

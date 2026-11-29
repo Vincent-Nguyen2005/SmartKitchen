@@ -2,7 +2,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createAuthenticate, isAuthExempt, resolveJwtSecret } from "./authenticate";
+import { createAuthenticate, isAuthExempt, resolveJwtSecret, verificationKey, verifyAccessToken } from "./authenticate";
 
 const SECRET = "test-secret";
 // Same shape as auth-service: jwt.sign({ email, role }, JWT_SECRET, { subject, expiresIn: "15m" })
@@ -122,5 +122,34 @@ describe("authenticate helpers", () => {
     expect(resolveJwtSecret({ JWT_SECRET: "s" })).toBe("s");
     expect(resolveJwtSecret({})).toBe("development-only-secret");
     expect(resolveJwtSecret({ NODE_ENV: "production" })).toBeNull();
+  });
+});
+
+describe("verifyAccessToken (one verification per request, QA 2026-11 M5)", () => {
+  const fakeRequest = () => ({}) as unknown as express.Request;
+
+  it("builds the HMAC key once per secret", () => {
+    expect(verificationKey(SECRET)).toBe(verificationKey(SECRET));
+    expect(verificationKey(SECRET).type).toBe("secret");
+  });
+
+  it("reuses a verified token on the same request and verifies again on another", () => {
+    const token = sign({ role: "USER" });
+    const first = fakeRequest();
+    const payload = verifyAccessToken(first, token, SECRET);
+    expect(verifyAccessToken(first, token, SECRET)).toBe(payload);
+    expect(verifyAccessToken(fakeRequest(), token, SECRET)).not.toBe(payload);
+  });
+
+  it("never reuses an expiry-ignored result for a check that needs an unexpired token", () => {
+    const expired = sign({ role: "USER" }, { expiresIn: -10 });
+    const req = fakeRequest();
+    expect(typeof verifyAccessToken(req, expired, SECRET, true)).toBe("object");
+    expect(() => verifyAccessToken(req, expired, SECRET)).toThrow(jwt.TokenExpiredError);
+  });
+
+  it("rejects a forged token and other algorithms", () => {
+    expect(() => verifyAccessToken(fakeRequest(), sign({ role: "USER" }, {}, "other-secret"), SECRET)).toThrow(jwt.JsonWebTokenError);
+    expect(() => verifyAccessToken(fakeRequest(), sign({ role: "USER" }, { algorithm: "HS512" }), SECRET)).toThrow(jwt.JsonWebTokenError);
   });
 });

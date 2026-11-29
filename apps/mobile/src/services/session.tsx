@@ -1,8 +1,8 @@
 import React, { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
-import { ApiError, ApiFamily, ApiFamilySettings, AuthUser, authApi, authCoordinator, familyApi, type FamilyQr } from "./api";
-import { jwtExpiresAt, REFRESH_LEAD_MS, RefreshRejectedError, refreshDelayMs, SESSION_EXPIRED_MESSAGE } from "./authSession";
+import { ApiError, ApiFamily, ApiFamilySettings, AuthUser, authApi, authCoordinator, familyApi, rateLimitWaitMs, type FamilyQr } from "./api";
+import { jwtExpiresAt, REFRESH_LEAD_MS, RefreshRejectedError, refreshDelayMs, refreshWithBackoff, SESSION_EXPIRED_MESSAGE } from "./authSession";
 
 type SessionContextValue = {
   user: AuthUser | null;
@@ -145,7 +145,9 @@ export function SessionProvider({ children }: PropsWithChildren): React.JSX.Elem
         const refresh = await tokenStorage.get(REFRESH_KEY);
         if (!refresh) throw new RefreshRejectedError();
         try {
-          const result = await authApi.refresh(refresh);
+          // A 429 (gateway limit) is retried with backoff and never signs the user out.
+          const stale = authCoordinator.current() ?? await tokenStorage.get(ACCESS_KEY);
+          const result = await refreshWithBackoff(() => authApi.refresh(refresh, stale), rateLimitWaitMs);
           await saveTokens(result.accessToken, result.refreshToken, result.user);
           return result.accessToken;
         } catch (error) {

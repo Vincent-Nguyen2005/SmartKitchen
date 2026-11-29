@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import { Prisma, PrismaClient, Role, User } from ".prisma/client-auth";
 import { MailService, MailServiceError } from "./mail.service";
 import { hashPassword } from "./password";
+import { generateOtp, hashOtp, OTP_MAX_ATTEMPTS, OTP_RESEND_COOLDOWN_MS, OTP_TTL_MS, otpMatches } from "./otp";
 import { normalizeVnPhone, phoneVariants, PHONE_INVALID_MESSAGE, PHONE_TAKEN_MESSAGE } from "../phone";
 
 /**
@@ -26,8 +27,6 @@ export const refreshTokenTtlMs = (value = process.env.REFRESH_TOKEN_TTL_DAYS): n
   const valid = Number.isInteger(days) && days >= 1 && days <= 365;
   return (valid ? days : DEFAULT_REFRESH_TOKEN_TTL_DAYS) * 24 * 60 * 60 * 1000;
 };
-const OTP_TTL_MS = 5 * 60 * 1000;
-const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
 const PASSWORD_RESET_COOLDOWN_MS = 60 * 1000;
 const PASSWORD_RESET_MAX_ATTEMPTS = 5;
@@ -66,24 +65,26 @@ export class AuthService {
     const normalizedEmail = email.trim().toLowerCase();
     const existingUser = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
-      select: { id: true, email: true, isVerified: true, otpCode: true, otpExpiresAt: true },
+      select: { id: true, email: true, isVerified: true, otpCodeHash: true, otpExpiresAt: true },
     });
     if (existingUser && !existingUser.isVerified) {
       const now = Date.now();
-      const hasRecentOtp = Boolean(existingUser.otpCode && existingUser.otpExpiresAt
+      const hasRecentOtp = Boolean(existingUser.otpCodeHash && existingUser.otpExpiresAt
         && now < existingUser.otpExpiresAt.getTime() - OTP_TTL_MS + OTP_RESEND_COOLDOWN_MS);
-      const otpCode = hasRecentOtp ? existingUser.otpCode : this.generateOtp();
+      // A code from the last minute stays valid (its hash is kept); otherwise a new code is sent.
+      const otpCode = hasRecentOtp ? null : generateOtp();
+      const otpCodeHash = otpCode ? hashOtp(otpCode, this.jwtSecret) : null;
       const updated = await this.prisma.user.updateMany({
         where: { id: existingUser.id, isVerified: false },
         data: {
           passwordHash: await hashPassword(password),
           ...(fullName !== undefined ? { fullName: fullName || null } : {}),
-          ...(!hasRecentOtp ? { otpCode, otpExpiresAt: new Date(now + OTP_TTL_MS) } : {}),
+          ...(otpCodeHash ? { otpCodeHash, otpExpiresAt: new Date(now + OTP_TTL_MS), otpAttempts: 0 } : {}),
         },
       });
       if (updated.count !== 1) throw new AuthServiceError("Email is already registered", "EMAIL_ALREADY_REGISTERED");
       // Keep the recently emailed code valid instead of sending another message during cooldown.
-      if (!hasRecentOtp && otpCode) await this.sendOtpEmail(existingUser.id, existingUser.email, otpCode);
+      if (otpCode && otpCodeHash) await this.sendOtpEmail(existingUser.id, existingUser.email, otpCode, otpCodeHash);
       const retryAfterSeconds = hasRecentOtp && existingUser.otpExpiresAt
         ? Math.max(1, Math.ceil((existingUser.otpExpiresAt.getTime() - OTP_TTL_MS + OTP_RESEND_COOLDOWN_MS - now) / 1000))
         : 60;
@@ -92,18 +93,19 @@ export class AuthService {
     if (existingUser) throw new AuthServiceError("Email is already registered", "EMAIL_ALREADY_REGISTERED");
 
     const passwordHash = await hashPassword(password);
-    const otpCode = this.generateOtp();
+    const otpCode = generateOtp();
+    const otpCodeHash = hashOtp(otpCode, this.jwtSecret);
     const user = await this.prisma.user.create({
       data: {
         email: normalizedEmail,
         passwordHash,
         fullName: fullName || null,
         isVerified: false,
-        otpCode,
+        otpCodeHash,
         otpExpiresAt: new Date(Date.now() + OTP_TTL_MS),
       },
     });
-    await this.sendOtpEmail(user.id, user.email, otpCode);
+    await this.sendOtpEmail(user.id, user.email, otpCode, otpCodeHash);
     return { email: user.email, otpSent: true, retryAfterSeconds: 60 };
   }
 
@@ -113,17 +115,30 @@ export class AuthService {
     requestContext?: { ipAddress?: string; userAgent?: string },
   ): Promise<AuthResult> {
     const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
-    if (!user || user.isVerified || !user.otpCode || !this.otpMatches(user.otpCode, otpCode)) {
+    if (!user || user.isVerified || !user.otpCodeHash) {
       throw new AuthServiceError("The verification code is invalid", "INVALID_OTP");
     }
     if (!user.otpExpiresAt || user.otpExpiresAt <= new Date()) {
       throw new AuthServiceError("The verification code has expired. Request a new code.", "OTP_EXPIRED");
     }
+    const storedHash = user.otpCodeHash;
+    if (!otpMatches(storedHash, otpCode, this.jwtSecret)) {
+      // Count the wrong try on this very code (atomic); the last allowed one invalidates it (the expiry stays, so the
+      // resend cooldown still applies).
+      const attempts = user.otpAttempts + 1; // from the row as read, before this wrong try is counted
+      const counted = await this.prisma.user.updateMany({ where: { id: user.id, otpCodeHash: storedHash }, data: { otpAttempts: { increment: 1 } } });
+      if (counted.count !== 1) throw new AuthServiceError("The verification code is invalid", "INVALID_OTP"); // replaced meanwhile
+      if (attempts >= OTP_MAX_ATTEMPTS) {
+        await this.prisma.user.updateMany({ where: { id: user.id, otpCodeHash: storedHash }, data: { otpCodeHash: null } });
+        throw new AuthServiceError("Too many wrong codes. Request a new code.", "OTP_ATTEMPTS_EXCEEDED");
+      }
+      throw new AuthServiceError("The verification code is invalid", "INVALID_OTP");
+    }
 
     return this.prisma.$transaction(async (transaction) => {
       const verified = await transaction.user.updateMany({
-        where: { id: user.id, isVerified: false, otpCode, otpExpiresAt: { gt: new Date() } },
-        data: { isVerified: true, otpCode: null, otpExpiresAt: null },
+        where: { id: user.id, isVerified: false, otpCodeHash: storedHash, otpAttempts: { lt: OTP_MAX_ATTEMPTS }, otpExpiresAt: { gt: new Date() } },
+        data: { isVerified: true, otpCodeHash: null, otpExpiresAt: null, otpAttempts: 0 },
       });
       if (verified.count !== 1) {
         throw new AuthServiceError("The verification code is invalid or expired", "INVALID_OTP");
@@ -146,12 +161,13 @@ export class AuthService {
         throw new AuthServiceError(`Please wait ${seconds} seconds before requesting another code`, "OTP_RESEND_COOLDOWN");
       }
     }
-    const otpCode = this.generateOtp();
+    const otpCode = generateOtp();
+    const otpCodeHash = hashOtp(otpCode, this.jwtSecret);
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { otpCode, otpExpiresAt: new Date(now + OTP_TTL_MS) },
+      data: { otpCodeHash, otpExpiresAt: new Date(now + OTP_TTL_MS), otpAttempts: 0 },
     });
-    await this.sendOtpEmail(user.id, user.email, otpCode);
+    await this.sendOtpEmail(user.id, user.email, otpCode, otpCodeHash);
     return { email: user.email };
   }
 
@@ -355,23 +371,15 @@ export class AuthService {
     return createHmac("sha256", this.jwtSecret).update(`${userId}:${code}`).digest("hex");
   }
 
-  private generateOtp(): string {
-    return randomInt(100000, 1000000).toString();
-  }
-
-  private otpMatches(expected: string, supplied: string): boolean {
-    const expectedBuffer = Buffer.from(expected);
-    const suppliedBuffer = Buffer.from(supplied);
-    return expectedBuffer.length === suppliedBuffer.length && timingSafeEqual(expectedBuffer, suppliedBuffer);
-  }
-  private async sendOtpEmail(userId: string, email: string, otpCode: string): Promise<void> {
+  /** Sends the plain code by e-mail (the database only has `otpCodeHash`). */
+  private async sendOtpEmail(userId: string, email: string, otpCode: string, otpCodeHash: string): Promise<void> {
     try {
       await this.mailService.sendOtpEmail(email, otpCode);
     } catch (error) {
       // A failed delivery must not impose a resend cooldown for a code the user never received.
       await this.prisma.user.updateMany({
-        where: { id: userId, otpCode, isVerified: false },
-        data: { otpCode: null, otpExpiresAt: null },
+        where: { id: userId, otpCodeHash, isVerified: false },
+        data: { otpCodeHash: null, otpExpiresAt: null },
       }).catch((cleanupError) => console.error("[auth-service] failed to clear undelivered OTP", cleanupError));
       if (error instanceof MailServiceError) {
         throw new AuthServiceError(error.message, error.code);

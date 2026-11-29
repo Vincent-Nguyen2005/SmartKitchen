@@ -7,6 +7,7 @@ import { PrismaClient } from "../node_modules/.prisma/client-menu";
 import { lookupMemberships } from "./services/family-client";
 import { runFamilyBackfillAtStartup } from "./services/family-backfill";
 import { createInternalRouter } from "./routes/internal.route";
+import { menuSync } from "./services/menu-sync";
 
 dotenv.config();
 
@@ -16,7 +17,13 @@ app.use(express.json());
 
 app.use("/health", healthRouter);
 // Service-to-service (recipe-service delete check); before the menu routes so "/internal" is never read as a menu id.
-app.use("/internal", createInternalRouter(new PrismaClient()));
+const menuClient = new PrismaClient();
+const sync = menuSync(menuClient);
+app.use("/internal", createInternalRouter(menuClient, {
+  // Membership / profile changes (family-service, nutrition-service) and the morning push's breakfast.
+  onFamilyChanged: (owner) => sync.changed(owner),
+  ensureDay: (owner, day) => sync.ensure(owner, { days: [day] }),
+}));
 app.use("/api/menu", menuRouter);
 app.use("/api/menus", menuRouter);
 app.use("/", menuRouter);

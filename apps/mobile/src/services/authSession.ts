@@ -115,3 +115,29 @@ export function refreshDelayMs(token: string | null | undefined, now: number, le
   if (expiresAt === null) return null;
   return Math.max(0, expiresAt - leadMs - now);
 }
+
+/** Waits between refresh tries after a 429 (the server's Retry-After wins when longer, capped at the last step). */
+export const REFRESH_BACKOFF_MS = [1_000, 3_000, 8_000];
+
+/**
+ * A refresh the gateway rate-limited (429) is not a rejected session: it is retried with backoff (REFRESH_BACKOFF_MS,
+ * or the server's Retry-After when longer, at most the last step). If every try is limited the 429 error is rethrown
+ * as a temporary error, never as RefreshRejectedError, so the user stays signed in. Other errors pass through at once.
+ */
+export async function refreshWithBackoff<T>(
+  run: () => Promise<T>,
+  retryAfterMs: (error: unknown) => number | null,
+  wait: (ms: number) => Promise<unknown> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  delays: readonly number[] = REFRESH_BACKOFF_MS,
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const serverWait = retryAfterMs(error);
+      if (serverWait === null || attempt >= delays.length) throw error;
+      const cap = delays[delays.length - 1];
+      await wait(Math.min(cap, Math.max(delays[attempt], serverWait)));
+    }
+  }
+}

@@ -2,6 +2,7 @@ import cors from "cors";
 import compression from "compression";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
+import http from "node:http";
 import morgan from "morgan";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
@@ -93,14 +94,27 @@ const serviceHealth = async (route: (typeof gatewayRoutes)[number]): Promise<Ser
   }
 };
 
+/**
+ * One keep-alive connection pool for every proxied request (QA 2026-11, M5). Without an agent http-proxy sends
+ * `Connection: close` and opens a new TCP connection to the service for each request. Idle pooled sockets are dropped
+ * after 4 s, before the services' own 5 s keep-alive timeout (Node default), so a reused socket is never one the service
+ * is closing. A request that gets no answer in PROXY_TIMEOUT_MS ends with 504 (AI calls can take long: 120 s default).
+ */
+export const upstreamAgent = new http.Agent({ keepAlive: true, maxSockets: 256, maxFreeSockets: 64, timeout: 4000 });
+
 const createServiceProxy = (route: (typeof gatewayRoutes)[number]) => createProxyMiddleware({
   target: getTarget(route),
   changeOrigin: true,
+  agent: upstreamAgent,
+  proxyTimeout: performanceConfig.proxyTimeoutMs,
   on: {
-    error: (_error, _request, response) => {
+    // `Connection` is hop-by-hop: a client's "close" must not close the pooled connection to the service.
+    proxyReq: (proxyReq) => { proxyReq.setHeader("connection", "keep-alive"); },
+    error: (error, _request, response) => {
       const proxyResponse = response as ProxyResponse;
-      if (!proxyResponse.headersSent) {
-        proxyResponse.status(503).json({ error: "SERVICE_UNAVAILABLE", service: route.serviceName });
+      if (!proxyResponse.headersSent && typeof proxyResponse.status === "function") {
+        const timedOut = (error as NodeJS.ErrnoException)?.code === "ECONNRESET" && /socket hang up/i.test(String(error?.message));
+        proxyResponse.status(timedOut ? 504 : 503).json({ error: timedOut ? "UPSTREAM_TIMEOUT" : "SERVICE_UNAVAILABLE", service: route.serviceName });
       }
     },
   },

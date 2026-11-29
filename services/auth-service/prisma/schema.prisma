@@ -29,8 +29,11 @@ model User {
   /// Set when an admin disabled the account: it can no longer sign in or refresh (shipper accounts).
   disabledAt    DateTime?
   isVerified    Boolean        @default(false)
-  otpCode       String?
+  /// E-mail verification code, hashed (services/otp.ts: v2$salt$hmac); never the code itself.
+  otpCodeHash   String?
   otpExpiresAt  DateTime?
+  /// Wrong tries on the current code (at most OTP_MAX_ATTEMPTS, then the code is invalidated).
+  otpAttempts   Int            @default(0)
   resetCodeHash String?
   resetExpiresAt DateTime?
   resetRequestedAt DateTime?

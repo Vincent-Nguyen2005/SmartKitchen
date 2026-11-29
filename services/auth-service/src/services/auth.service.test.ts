@@ -12,10 +12,12 @@ const makePendingService = async (deliver?: (email: string, code: string) => Pro
     isVerified: false,
     passwordHash: await bcrypt.hash("OriginalPassword123", 4),
     fullName: "Original Name" as string | null,
-    otpCode: null as string | null,
+    otpCodeHash: null as string | null,
     otpExpiresAt: null as Date | null,
+    otpAttempts: 0,
   };
   const sentEmails: string[] = [];
+  const sentCodes: string[] = [];
   const prisma = {
     user: {
       findUnique: async () => user,
@@ -29,9 +31,10 @@ const makePendingService = async (deliver?: (email: string, code: string) => Pro
     sendOtpEmail: async (email: string, code: string) => {
       if (deliver) await deliver(email, code);
       sentEmails.push(email);
+      sentCodes.push(code);
     },
   } as MailService;
-  return { service: new AuthService(prisma, "test-secret", mailService), user, sentEmails };
+  return { service: new AuthService(prisma, "test-secret", mailService), user, sentEmails, sentCodes };
 };
 
 test("register rejects an existing verified email without changing its password", async () => {
@@ -53,24 +56,27 @@ test("register rejects an existing verified email without changing its password"
 });
 
 test("register updates a pending account and emails a verification code", async () => {
-  const { service, user, sentEmails } = await makePendingService();
+  const { service, user, sentEmails, sentCodes } = await makePendingService();
   assert.deepEqual(await service.register("PENDING@example.com", "DifferentPassword123", "New Name"),
     { email: user.email, otpSent: true, retryAfterSeconds: 60 });
   assert.equal(await bcrypt.compare("DifferentPassword123", user.passwordHash), true);
   assert.equal(await bcrypt.compare("OriginalPassword123", user.passwordHash), false);
   assert.equal(user.fullName, "New Name");
-  assert.match(user.otpCode ?? "", /^\d{6}$/);
+  // Only a salted hash is stored; the e-mailed 6-digit code is nowhere in it.
+  assert.match(user.otpCodeHash ?? "", /^v2\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+  assert.match(sentCodes[0] ?? "", /^\d{6}$/);
+  assert.equal((user.otpCodeHash ?? "").includes(sentCodes[0]), false);
   assert.deepEqual(sentEmails, [user.email]);
 });
 
 test("register keeps a recent OTP without sending it twice", async () => {
   const { service, user, sentEmails } = await makePendingService();
   await service.register(user.email, "DifferentPassword123");
-  const firstCode = user.otpCode;
+  const firstCode = user.otpCodeHash;
   const retry = await service.register(user.email, "LatestPassword123");
   assert.equal(retry.otpSent, false);
   assert.ok(retry.retryAfterSeconds > 0 && retry.retryAfterSeconds <= 60);
-  assert.equal(user.otpCode, firstCode);
+  assert.equal(user.otpCodeHash, firstCode);
   assert.equal(user.fullName, "Original Name");
   assert.equal(await bcrypt.compare("LatestPassword123", user.passwordHash), true);
   assert.deepEqual(sentEmails, [user.email]);
@@ -83,18 +89,18 @@ test("failed OTP delivery permits immediate registration retry with another pass
   });
   await assert.rejects(service.register(user.email, "DifferentPassword123"),
     (error: unknown) => error instanceof AuthServiceError && error.code === "EMAIL_DELIVERY_FAILED");
-  assert.equal(user.otpCode, null);
+  assert.equal(user.otpCodeHash, null);
   assert.equal(user.otpExpiresAt, null);
   await service.register(user.email, "LatestPassword123");
   assert.equal(await bcrypt.compare("LatestPassword123", user.passwordHash), true);
-  assert.match(user.otpCode ?? "", /^\d{6}$/);
+  assert.match(user.otpCodeHash ?? "", /^v2\$/);
   assert.deepEqual(sentEmails, [user.email]);
 });
 
 test("a newly created account with failed email delivery can register again", async () => {
   const state = { stored: null as {
     id: string; email: string; isVerified: boolean; passwordHash: string;
-    otpCode: string | null; otpExpiresAt: Date | null;
+    otpCodeHash: string | null; otpExpiresAt: Date | null;
   } | null };
   let attempts = 0;
   const sentTo: string[] = [];
@@ -103,7 +109,7 @@ test("a newly created account with failed email delivery can register again", as
       findUnique: async () => state.stored,
       create: async ({ data }: { data: Record<string, any> }) => {
         state.stored = { id: "new-id", email: data.email, isVerified: false, passwordHash: data.passwordHash,
-          otpCode: data.otpCode, otpExpiresAt: data.otpExpiresAt };
+          otpCodeHash: data.otpCodeHash, otpExpiresAt: data.otpExpiresAt };
         return state.stored;
       },
       updateMany: async ({ data }: { data: Record<string, unknown> }) => {
@@ -120,7 +126,7 @@ test("a newly created account with failed email delivery can register again", as
   const service = new AuthService(prisma, "test-secret", mail);
   await assert.rejects(service.register("NEW@example.com", "FirstPassword123"),
     (error: unknown) => error instanceof AuthServiceError && error.code === "EMAIL_DELIVERY_FAILED");
-  assert.equal(state.stored?.otpCode, null);
+  assert.equal(state.stored?.otpCodeHash, null);
   await service.register("NEW@example.com", "SecondPassword123");
   assert.deepEqual(sentTo, ["new@example.com"]);
   assert.ok(state.stored);
