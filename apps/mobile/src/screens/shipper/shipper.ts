@@ -4,6 +4,7 @@
 import { formatVnd } from "../../services/format";
 import { amountText } from "../shopping-cart/unitDisplay";
 import { photoUploadErrorMessage } from "../inventory/photoUpload";
+import { mapPageEnd, mapPageStart, tileLayerScript } from "../../services/mapTiles";
 
 export type ShipperScope = "available" | "mine" | "history";
 export type ShipperOrderLine = { name: string; quantity: number; unit: string; unitLabel: string | null; unitPrice: number | null; originalUnitPrice: number | null; lineTotal: number | null };
@@ -136,18 +137,13 @@ export const directionsUrls = (order: Pick<ShipperOrder, "latitude" | "longitude
   return [`https://www.google.com/maps/search/?api=1&query=${query}`];
 };
 
-/** Small read-only map with one pin (Leaflet + OpenStreetMap tiles; numbers only are put into the page). */
+/** Small read-only map with one pin (Leaflet + shared OpenStreetMap tiles, services/mapTiles.ts; numbers only are put into the page). */
 export const mapViewHtml = (latitude: number, longitude: number): string => {
   const lat = Number(latitude).toFixed(6);
   const lng = Number(longitude).toFixed(6);
-  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script>
-var map = L.map('map', { zoomControl: false, attributionControl: true }).setView([${lat}, ${lng}], 16);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
-L.marker([${lat}, ${lng}]).addTo(map);
-</script></body></html>`;
+  return `${mapPageStart()}var map = L.map('map', { zoomControl: false, attributionControl: true }).setView([${lat}, ${lng}], 16);
+${tileLayerScript()}L.marker([${lat}, ${lng}]).addTo(map);
+${mapPageEnd()}`;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -206,19 +202,14 @@ export const routeSummary = (route: Route): string => {
 export const routeMapHtml = (customer: Point, shipper: Point | null, route: Route | null): string => {
   const num = (value: number) => Number(value).toFixed(6);
   const line = (route?.coordinates ?? []).map(([lat, lng]) => `[${num(lat)},${num(lng)}]`).join(",");
-  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script>
-var map = L.map('map', { zoomControl: true });
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
-var customer = L.marker([${num(customer.latitude)}, ${num(customer.longitude)}]).addTo(map).bindTooltip('Khách', { permanent: false });
+  return `${mapPageStart()}var map = L.map('map', { zoomControl: true });
+${tileLayerScript()}var customer = L.marker([${num(customer.latitude)}, ${num(customer.longitude)}]).addTo(map).bindTooltip('Khách', { permanent: false });
 var bounds = [[${num(customer.latitude)}, ${num(customer.longitude)}]];
 ${shipper ? `L.circleMarker([${num(shipper.latitude)}, ${num(shipper.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '#2F6B5F', fillOpacity: 1 }).addTo(map).bindTooltip('Bạn');
 bounds.push([${num(shipper.latitude)}, ${num(shipper.longitude)}]);` : ""}
 ${line ? `L.polyline([${line}], { color: '#2F6B5F', weight: 5, opacity: 0.85${route?.straight ? ", dashArray: '8 8'" : ""} }).addTo(map);` : ""}
 if (bounds.length > 1) map.fitBounds(bounds, { padding: [48, 48] }); else map.setView(bounds[0], 16);
-</script></body></html>`;
+${mapPageEnd()}`;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -329,13 +320,8 @@ export const pinsMapHtml = (pins: readonly MapPin[], me: Point | null, route: Ro
   const fit = mapFitPoints(pins, me).map((point) => `[${num(point.latitude)},${num(point.longitude)}]`).join(",");
   const line = (route?.coordinates ?? []).map(([lat, lng]) => `[${num(lat)},${num(lng)}]`).join(",");
   const center = me ?? pins[0] ?? { latitude: 10.7769, longitude: 106.7009 };
-  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script>
-var map = L.map('map', { zoomControl: true }).setView([${num(center.latitude)}, ${num(center.longitude)}], 14);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
-function send(text) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text); else if (window.parent) window.parent.postMessage(text, '*'); }
+  return `${mapPageStart()}var map = L.map('map', { zoomControl: true }).setView([${num(center.latitude)}, ${num(center.longitude)}], 14);
+${tileLayerScript()}function send(text) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text); else if (window.parent) window.parent.postMessage(text, '*'); }
 ${line ? `L.polyline([${line}], { color: '${PIN_COLORS.mine}', weight: 5, opacity: 0.85${route?.straight ? ", dashArray: '8 8'" : ""} }).addTo(map);` : ""}
 [${markers}].forEach(function (m) {
   if (m[3]) L.circleMarker([m[0], m[1]], { radius: 24, stroke: false, fillColor: '${PIN_COLORS.mine}', fillOpacity: 0.18, interactive: false }).addTo(map);
@@ -347,7 +333,7 @@ ${line ? `L.polyline([${line}], { color: '${PIN_COLORS.mine}', weight: 5, opacit
 ${me ? `L.circleMarker([${num(me.latitude)}, ${num(me.longitude)}], { radius: 8, color: '#ffffff', weight: 3, fillColor: '${PIN_COLORS.me}', fillOpacity: 1 }).addTo(map);` : ""}
 var fit = [${fit}];
 if (fit.length > 1) map.fitBounds(fit, { padding: [48, 48], maxZoom: 16 }); else if (fit.length === 1) map.setView(fit[0], 16);
-</script></body></html>`;
+${mapPageEnd()}`;
 };
 
 // Tiền thu -------------------------------------------------------------------------------------------------------

@@ -2,6 +2,22 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { WebView } from "react-native-webview";
 import { pinFromFrameEvent } from "../screens/shopping-cart/orders";
+import { GATEWAY_BASE_URL } from "../services/api";
+import { mapPageBaseUrl, parseTileMessage } from "../services/mapTiles";
+
+/**
+ * The phone page's base URL (the app's gateway origin): tile requests then carry a Referer naming this app, which the
+ * OpenStreetMap tile servers require (services/mapTiles.ts). Without it the page has no origin and gets blocked tiles.
+ */
+const PAGE_BASE_URL = mapPageBaseUrl(GATEWAY_BASE_URL) ?? undefined;
+
+/** The page's tile statistics: never handed to the screens; a failure is logged (development builds). */
+const handledTileMessage = (data: unknown): boolean => {
+  const stats = parseTileMessage(data);
+  if (!stats) return false;
+  if (stats.errors > 0 && typeof __DEV__ !== "undefined" && __DEV__) console.warn(`[MapFrame] map tiles: ${stats.loaded} loaded, ${stats.errors} failed`);
+  return true;
+};
 
 type Props = {
   html: string;
@@ -17,8 +33,9 @@ type Props = {
 export type MapFrameHandle = { postMessage: (data: string) => void };
 
 /**
- * A Leaflet / OpenStreetMap page. Phones: react-native-webview. Web: the same page in an iframe (react-native-webview
- * is native-only); messages go both ways with window.postMessage. `interactive` false lets taps fall through to a
+ * A Leaflet / OpenStreetMap page (built with services/mapTiles.ts). Phones: react-native-webview, loaded with the
+ * gateway origin as base URL (tile Referer). Web: the same page in an iframe (react-native-webview is native-only; a
+ * srcdoc page sends the app's origin as Referer); messages go both ways with window.postMessage. `interactive` false lets taps fall through to a
  * parent Pressable (the small map in an order).
  */
 const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, style, interactive = true, accessibilityLabel, onMessage, acceptMessage }, ref) {
@@ -37,6 +54,7 @@ const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, sty
     const target = globalThis as unknown as { addEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => void; removeEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => void };
     const listener = (event: { source: unknown; data: unknown }) => {
       const own = iframe.current?.contentWindow ?? null;
+      if (own && event.source === own && handledTileMessage(event.data)) return;
       if (acceptMessage) {
         if (own && event.source === own && typeof event.data === "string" && acceptMessage(event.data)) onMessage(event.data);
         return;
@@ -65,9 +83,9 @@ const MapFrame = forwardRef<MapFrameHandle, Props>(function MapFrame({ html, sty
       <WebView
         ref={webView}
         originWhitelist={["*"]}
-        source={{ html }}
+        source={PAGE_BASE_URL ? { html, baseUrl: PAGE_BASE_URL } : { html }}
         scrollEnabled={interactive}
-        onMessage={onMessage ? (event) => onMessage(event.nativeEvent.data) : undefined}
+        onMessage={(event) => { const data = event.nativeEvent.data; if (!handledTileMessage(data)) onMessage?.(data); }}
         javaScriptEnabled
         domStorageEnabled
       />

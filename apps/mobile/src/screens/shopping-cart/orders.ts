@@ -4,6 +4,7 @@
  * the map picker (OpenStreetMap tiles in a WebView, no API key).
  */
 import type { OrderStatus } from "./shoppingApi";
+import { mapPageEnd, mapPageStart, tileLayerScript } from "../../services/mapTiles";
 
 export type StatusTone = "warning" | "primary" | "success" | "muted" | "danger";
 export const ORDER_STATUS: Record<OrderStatus, { label: string; tone: StatusTone }> = {
@@ -67,13 +68,8 @@ export const DEFAULT_CENTER = { latitude: 10.7769, longitude: 106.7009 };
 export const mapPickerHtml = (center: { latitude: number; longitude: number }): string => {
   const lat = Number(center.latitude).toFixed(6);
   const lng = Number(center.longitude).toFixed(6);
-  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#map{height:100%;margin:0}</style></head><body><div id="map"></div><script>
-var map = L.map('map', { zoomControl: true }).setView([${lat}, ${lng}], 17);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
-var pin = L.marker([${lat}, ${lng}], { draggable: true }).addTo(map);
+  return `${mapPageStart()}var map = L.map('map', { zoomControl: true }).setView([${lat}, ${lng}], 17);
+${tileLayerScript()}var pin = L.marker([${lat}, ${lng}], { draggable: true }).addTo(map);
 function post(text) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text); else if (window.parent && window.parent !== window) window.parent.postMessage(text, '*'); }
 function send() { var p = pin.getLatLng(); post(JSON.stringify({ latitude: p.lat, longitude: p.lng })); }
 pin.on('dragend', send);
@@ -81,7 +77,7 @@ map.on('click', function (e) { pin.setLatLng(e.latlng); send(); });
 function moveTo(lat, lng) { pin.setLatLng([lat, lng]); map.setView([lat, lng], 17); send(); }
 document.addEventListener('message', function (e) { try { var d = JSON.parse(e.data); moveTo(d.latitude, d.longitude); } catch (x) {} });
 window.addEventListener('message', function (e) { try { var d = JSON.parse(e.data); moveTo(d.latitude, d.longitude); } catch (x) {} });
-</script></body></html>`;
+${mapPageEnd()}`;
 };
 
 /** Parses a message from the map page; null for anything that is not a coordinate pair. */
