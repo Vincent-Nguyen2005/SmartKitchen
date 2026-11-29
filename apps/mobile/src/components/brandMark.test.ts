@@ -34,7 +34,8 @@ test("generated assets exist at the sizes Expo expects, and app.config.ts points
   for (const name of ["icon-square.png", "icon-round.png", "adaptive-round.png", "splash-phone.png"]) assert.ok(existsSync(path.join(branding, "previews", name)), name);
   const config = readFileSync(path.join(root, "app.config.ts"), "utf8");
   const referenced = [...config.matchAll(/"\.\/(assets\/branding\/[^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(referenced.sort(), ["assets/branding/adaptive-icon.png", "assets/branding/favicon.png", "assets/branding/icon.png", "assets/branding/monochrome-icon.png", "assets/branding/splash-icon.png"]);
+  // monochrome-icon.png is used twice (themed icon, notification icon), so compare the distinct files.
+  assert.deepEqual([...new Set(referenced)].sort(), ["assets/branding/adaptive-icon.png", "assets/branding/favicon.png", "assets/branding/icon.png", "assets/branding/monochrome-icon.png", "assets/branding/splash-icon.png"]);
   for (const file of referenced) assert.ok(existsSync(path.join(root, file)), file);
   assert.match(config, /name: "SmartKitchen"/);
 });

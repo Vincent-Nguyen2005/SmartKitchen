@@ -28,7 +28,7 @@ Icons are Lucide, named imports only. Every card has the same style: a type icon
 | Variable | Required | Purpose |
 |---|---|---|
 | `EXPO_PUBLIC_API_BASE_URL` | no | Gateway base URL (defaults above). On a real phone use your PC's LAN IP, e.g. `http://192.168.1.10:4000` |
-| `EXPO_PUBLIC_EAS_PROJECT_ID` | no | Expo/EAS project id, needed to get a push token. Without it, push registration is skipped silently. Not a secret |
+| `EXPO_PUBLIC_EAS_PROJECT_ID` | no | Expo/EAS project id, needed to get a push token. Without it, push registration is skipped silently. Not a secret. Release builds set it per profile in `eas.json` (equal to `extra.eas.projectId` in `app.config.ts`); a standalone Android build also needs Firebase + FCM V1 credentials (`docs/release/android-apk.md`) |
 
 ## Push token registration
 

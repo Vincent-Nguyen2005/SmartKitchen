@@ -22,3 +22,19 @@ services/inventory-service/uploads/
 *.sql.gz
 backup/
 backups/
+# Android release (docs/release/android-apk.md): Firebase config, FCM service-account key, signing keystores,
+# EAS local credentials and the built APK/AAB stay out of git.
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+*service-account*.json
+*.jks
+*.keystore
+*.p12
+credentials.json
+credentials/
+*.apk
+*.aab
+# Native folders from a local `expo prebuild` (EAS generates them in the cloud).
+/apps/mobile/android/
+/apps/mobile/ios/

@@ -1,4 +1,17 @@
+import { existsSync } from "node:fs";
 import type { ExpoConfig } from "expo/config";
+
+// The single source of the app config (there is no app.json). Release builds: eas.json + docs/release/android-apk.md.
+
+// EAS project id (not a secret), filled once after `eas init`. Keep EXPO_PUBLIC_EAS_PROJECT_ID in eas.json equal to it:
+// the app reads that variable to request its Expo push token (registerDeviceToken.ts).
+const EAS_PROJECT_ID = "";
+
+// Firebase config for push on Android (FCM). Never committed: on EAS it is the file environment variable
+// GOOGLE_SERVICES_JSON (a path to the uploaded file); locally an untracked ./google-services.json is used if present.
+// Without it the app still builds and runs; only the push token request fails (silently, see registerDeviceToken.ts).
+const googleServicesFile = process.env.GOOGLE_SERVICES_JSON
+  || (existsSync("./google-services.json") ? "./google-services.json" : undefined);
 
 const config: ExpoConfig = {
   name: "SmartKitchen",
@@ -11,14 +24,21 @@ const config: ExpoConfig = {
   icon: "./assets/branding/icon.png",
   ios: { supportsTablet: true, bundleIdentifier: "com.smartkitchen.mobile" },
   android: {
+    // Stable id: it can never change once the APK is installed on phones.
     package: "com.smartkitchen.mobile",
+    // versionCode is managed by EAS (eas.json: appVersionSource "remote", autoIncrement).
     adaptiveIcon: {
       foregroundImage: "./assets/branding/adaptive-icon.png",
       backgroundColor: "#F4F7F2",
       // Android 13+ themed icons.
       monochromeImage: "./assets/branding/monochrome-icon.png",
     },
+    ...(googleServicesFile ? { googleServicesFile } : {}),
+    // Expo's default list adds the "draw over other apps" permission, only needed by dev tools. Storage stays: on
+    // Android 12 and older, ImagePicker.requestMediaLibraryPermissionsAsync (inventoryPhoto.tsx) needs it.
+    blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
   },
+  ...(EAS_PROJECT_ID ? { extra: { eas: { projectId: EAS_PROJECT_ID } } } : {}),
   web: { bundler: "metro", favicon: "./assets/branding/favicon.png" },
   plugins: [
     // The splash: the mark centred on the app background colour.
@@ -45,6 +65,11 @@ const config: ExpoConfig = {
       locationWhenInUsePermission: "SmartKitchen dùng vị trí của bạn khi đặt hàng để điền sẵn địa chỉ giao hàng.",
     }],
     "@react-native-community/datetimepicker",
+    ["expo-notifications", {
+      // Status bar icon of a push on Android: white on transparent (a full-colour icon shows as a grey square).
+      icon: "./assets/branding/monochrome-icon.png",
+      color: "#2F6B5F",
+    }],
   ],
 };
 
