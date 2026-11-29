@@ -15,7 +15,7 @@ import { ApiError } from "../../services/api";
 import { authErrorMessage } from "./authError";
 import { Eye, EyeOff } from "lucide-react-native";
 import { colors, typography } from "../../theme";
-import AppLogo from "../../components/AppLogo";
+import AuthBrandHeader from "./AuthBrandHeader";
 
 type AuthNavigation = { navigate: (screen: "Register") => void };
 type Props = {
@@ -62,8 +62,9 @@ export default function LoginScreen({
         style={styles.container}
       >
         <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View>
-          <View style={styles.logo}><AppLogo size={64} /></View>
+        {/* Brand, title and form centred in the space above the pinned "Đăng ký" footer (scrolls with the keyboard open). */}
+        <View style={styles.main}>
+          <AuthBrandHeader variant="large" />
           <Text style={styles.title}>Chào mừng trở lại</Text>
           <View style={styles.emailRow}>
             <TextInput
@@ -141,10 +142,10 @@ const styles = StyleSheet.create({
   forgotPassword: { alignSelf: "flex-end", color: "#2F6B5F", fontSize: typography.bodySmall.fontSize, fontWeight: "700", paddingVertical: 12 },
   safeArea: { flex: 1, backgroundColor: "#F7F8F4" },
   container: { flex: 1 },
-  content: { flexGrow: 1, justifyContent: "space-between", maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
-  logo: { marginBottom: 18 },
-  // The subtitle's spacing moved here, so the form stays where it was.
-  title: { ...typography.pageTitle, color: colors.text, marginBottom: 28 },
+  content: { flexGrow: 1, maxWidth: 560, padding: 24, width: "100%", alignSelf: "center" },
+  // Takes the free height and centres the group in it; with the keyboard open there is none, and the screen scrolls.
+  main: { flexGrow: 1, justifyContent: "center", paddingVertical: 12 },
+  title: { ...typography.pageTitle, color: colors.text, marginBottom: 28, textAlign: "center" },
   emailRow: {
     alignItems: "center",
     backgroundColor: "#FFFFFF",
