@@ -91,3 +91,49 @@ await write(path.join(previews, "themed-monochrome.png"), await masked(await onB
 // A 1080 × 2340 phone with the splash: the image at 200 dp (× 3 = 600 px) on the background colour.
 const splashMark = await sharp(await mark(1.6)).resize(600, 600).png().toBuffer();
 await write(path.join(previews, "splash-phone.png"), await sharp({ create: { width: 1080, height: 2340, channels: 4, background: hex(BRAND_COLORS.background) } }).composite([{ input: splashMark, gravity: "centre" }]).png().toBuffer());
+
+// Store listing assets (Google Play): store/icon-512.png, store/feature-1024x500.png (+ .jpg), previews/store-listing.png.
+const store = path.join(out, "store");
+mkdirSync(store, { recursive: true });
+// Hi-res icon: 512², 32-bit with alpha (opaque, like icon.png: Play rounds the corners itself).
+await write(path.join(store, "icon-512.png"), await sharp(icon).resize(512, 512, { kernel: "lanczos3" }).ensureAlpha().png().toBuffer());
+
+// Feature graphic: 1024 × 500, no alpha. The mark (300 px tall) on the left, wordmark and tagline on the right, the
+// group centred. Text is rendered by librsvg with a system font (Segoe UI on Windows; Arial / sans-serif elsewhere,
+// so the exact letter shapes depend on the machine that runs this).
+const FEATURE = { width: 1024, height: 500, markHeight: 300, gap: 56, margin: 72 };
+const FONT = "Segoe UI, Arial, Helvetica, sans-serif";
+const MUTED = "#65746C"; // theme/tokens.ts colors.muted
+const trimmed = async (input) => sharp(await sharp(input).trim({ threshold: 1 }).png().toBuffer());
+const featureMark = await (await trimmed(await mark(1))).resize({ height: FEATURE.markHeight }).png().toBuffer();
+const markWidth = (await sharp(featureMark).metadata()).width;
+const textSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="220">`
+  + `<text x="4" y="92" font-family="${FONT}" font-weight="700" font-size="88" fill="${BRAND_COLORS.primary}">SmartKitchen</text>`
+  + `<text x="6" y="176" font-family="${FONT}" font-size="38" fill="${MUTED}">Quản lý bếp gia đình thông minh</text></svg>`;
+let text = await (await trimmed(Buffer.from(textSvg))).png().toBuffer();
+const maxText = FEATURE.width - 2 * FEATURE.margin - markWidth - FEATURE.gap;
+if ((await sharp(text).metadata()).width > maxText) text = await sharp(text).resize({ width: maxText }).png().toBuffer();
+const textSize = await sharp(text).metadata();
+const left = Math.round((FEATURE.width - (markWidth + FEATURE.gap + textSize.width)) / 2);
+const feature = await sharp({ create: { width: FEATURE.width, height: FEATURE.height, channels: 3, background: hex(BRAND_COLORS.background) } })
+  .composite([
+    { input: featureMark, left, top: Math.round((FEATURE.height - FEATURE.markHeight) / 2) },
+    { input: text, left: left + markWidth + FEATURE.gap, top: Math.round((FEATURE.height - textSize.height) / 2) },
+  ])
+  .flatten({ background: hex(BRAND_COLORS.background) }).removeAlpha().png().toBuffer();
+await write(path.join(store, "feature-1024x500.png"), feature);
+// JPEG copy in case the store rejects the PNG.
+await write(path.join(store, "feature-1024x500.jpg"), await sharp(feature).jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toBuffer());
+
+// Preview: the feature graphic above the hi-res icon (rounded as Play shows it), for review only.
+const storeIcon = await masked(icon, rounded, 256);
+await write(path.join(previews, "store-listing.png"), await sharp({ create: { width: 1104, height: 860, channels: 4, background: hex("#FFFFFF") } })
+  .composite([{ input: feature, left: 40, top: 40 }, { input: storeIcon, left: 40, top: 564 }]).png().toBuffer());
+
+// Check what the store requires: exact sizes, alpha on the icon, none on the feature graphic.
+for (const [file, width, height, alpha] of [["icon-512.png", 512, 512, true], ["feature-1024x500.png", 1024, 500, false], ["feature-1024x500.jpg", 1024, 500, false]]) {
+  const meta = await sharp(path.join(store, file)).metadata();
+  const ok = meta.width === width && meta.height === height && meta.hasAlpha === alpha;
+  console.log(`${ok ? "ok" : "FAIL"} store/${file}: ${meta.width}×${meta.height} ${meta.format} channels=${meta.channels} alpha=${meta.hasAlpha}`);
+  if (!ok) process.exitCode = 1;
+}
